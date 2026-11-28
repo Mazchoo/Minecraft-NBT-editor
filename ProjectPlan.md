@@ -31,7 +31,7 @@ graph TD
 | NBT structure | `size`, `palette` (`Name` + `Properties`), `blocks` (`pos` + `state` palette index + optional block entity `nbt`) |
 | Asset blockstates | Blockstate JSONs from the jar: for each block, the models each of its states draws |
 | Asset models | Model JSONs from the jar: cuboid elements (0-16 coordinates) and texture slots, with `parent` inheritance |
-| Render mesh | Vertex/index buffers and a 2D texture array, one layer per distinct texture |
+| Render mesh | Vertex/index buffers and a 2D texture array of pages, each a grid of texture tiles |
 
 A palette entry is looked up by the stem of its `Name` (`minecraft:quartz_pillar` → `quartz_pillar`)
 in the blockstate cache, which names the models its `Properties` select (4.2).
@@ -243,7 +243,7 @@ An element is a box `from`–`to` with an optional rotation, up to six faces, an
 *   Shading is multiplied into the vertex colour: `Down` 0.5, `Up` 1.0, `North`/`South` 0.8,
     `West`/`East` 0.6, or 1.0 with `shade: false`.
 
-`BlockVertex { position, uv, layer, color }`.
+`BlockVertex { position, uv, tile, color }`.
 
 ### 5.6. Palette Property Transforms
 
@@ -302,14 +302,19 @@ part, unrotated, from the `bell_top`, `bell_side` and `bell_bottom` textures.
 
 ### 5.8. Textures on the GPU
 
-*   A 2D texture array, `Config::TEXTURE_SIZE` (16) square, one layer per distinct texture key.
-    Layer 0 is the missing texture.
+*   Each distinct texture key gets a tile, `Config::TEXTURE_SIZE` (16) square. Tile 0 is the
+    missing texture.
+*   Tiles are packed in order into pages, `Config::TEXTURE_PAGE_TILES` (16) tiles per side
+    (256x256 pixels, 256 tiles). Each page is one layer of a 2D texture array, so 256 layers
+    hold 65,536 tiles.
+*   The fragment shader finds a tile's page and grid cell from its index and reads the nearest
+    texel, clamped to the tile's edge.
 *   Animation strips (taller than wide) use the first frame. Larger images are resampled.
 *   One draw pass; fragments with alpha below 0.1 are discarded.
 
 ### 5.9. Mesh Assembly
 
-Each palette entry in use is resolved once into a `Block`. Its texture keys are assigned layers,
+Each palette entry in use is resolved once into a `Block`. Its texture keys are assigned tiles,
 then every cell referring to it emits its faces through the culling tests. The mesh is rebuilt
 when the world is marked dirty.
 

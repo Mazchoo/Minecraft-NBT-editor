@@ -10,8 +10,8 @@ use crate::models::element::{Element, ElementFace, StateRotation};
 pub struct BlockVertex {
     pub position: [f32; 3],
     pub uv: [f32; 2],
-    /// Layer index into the block texture array.
-    pub layer: u32,
+    /// Index of the texture tile in the block texture pages.
+    pub tile: u32,
     /// Tint multiplied by directional shading. White when untinted and unshaded.
     pub color: [u8; 4],
 }
@@ -26,11 +26,11 @@ pub struct BlockMesh {
 impl BlockMesh {
     /// Appends `block` occupying the cell whose min corner is `origin`.
     ///
-    /// `layer_of` maps a `TextureLibrary` key to a texture-array layer. Unknown
+    /// `tile_of` maps a `TextureLibrary` key to a texture tile. Unknown
     /// keys (including the empty missing-texture key) should return 0.
     #[cfg(test)]
-    pub fn place(&mut self, block: &Block, origin: IVec3, layer_of: impl Fn(&str) -> u32) {
-        self.place_culled(block, origin, layer_of, |_| true);
+    pub fn place(&mut self, block: &Block, origin: IVec3, tile_of: impl Fn(&str) -> u32) {
+        self.place_culled(block, origin, tile_of, |_| true);
     }
 
     /// Like [`Self::place`], but skips every face `visible` rejects.
@@ -42,12 +42,12 @@ impl BlockMesh {
         &mut self,
         block: &Block,
         origin: IVec3,
-        layer_of: impl Fn(&str) -> u32,
+        tile_of: impl Fn(&str) -> u32,
         visible: impl Fn(Option<Face>) -> bool,
     ) {
         match block.block_type() {
             BlockType::Invisible => {}
-            BlockType::Basic(_) => emit_basic(self, block, origin, layer_of, visible),
+            BlockType::Basic(_) => emit_basic(self, block, origin, tile_of, visible),
             BlockType::Elements
             | BlockType::Sign(_)
             | BlockType::Banner(_)
@@ -57,7 +57,7 @@ impl BlockMesh {
             | BlockType::Conduit
             | BlockType::EndPortal(_)
             | BlockType::BlockEntity => {
-                emit_parts(self, block, origin, layer_of, visible);
+                emit_parts(self, block, origin, tile_of, visible);
             }
         }
     }
@@ -67,7 +67,7 @@ fn emit_basic(
     mesh: &mut BlockMesh,
     block: &Block,
     origin: IVec3,
-    layer_of: impl Fn(&str) -> u32,
+    tile_of: impl Fn(&str) -> u32,
     visible: impl Fn(Option<Face>) -> bool,
 ) {
     let origin = origin.as_vec3();
@@ -82,8 +82,8 @@ fn emit_basic(
         let tint = face_tint(block, part.elements(), face);
         let shade = shade_factor(part.elements().first(), face);
         let color = shade_color(tint, shade);
-        let layer = layer_of(texture);
-        emit_quad(mesh, origin, corners, layer, color);
+        let tile = tile_of(texture);
+        emit_quad(mesh, origin, corners, tile, color);
     }
 }
 
@@ -91,7 +91,7 @@ fn emit_parts(
     mesh: &mut BlockMesh,
     block: &Block,
     origin: IVec3,
-    layer_of: impl Fn(&str) -> u32,
+    tile_of: impl Fn(&str) -> u32,
     visible: impl Fn(Option<Face>) -> bool,
 ) {
     let origin = origin.as_vec3();
@@ -104,7 +104,7 @@ fn emit_parts(
                 part.rotation(),
                 part.uvlock(),
                 block,
-                &layer_of,
+                &tile_of,
                 &visible,
             );
         }
@@ -119,7 +119,7 @@ fn emit_element(
     state: StateRotation,
     uvlock: bool,
     block: &Block,
-    layer_of: &impl Fn(&str) -> u32,
+    tile_of: &impl Fn(&str) -> u32,
     visible: &impl Fn(Option<Face>) -> bool,
 ) {
     for (face, unit_corners) in FACE_CORNERS {
@@ -140,7 +140,7 @@ fn emit_element(
         }
         let shade = if element.shade() { face.shade() } else { 1.0 };
         let color = shade_color(block.tint(face_data.tint_index()), shade);
-        let layer = layer_of(face_data.texture());
+        let tile = tile_of(face_data.texture());
         let uv_rotation = uv_rotation_with_lock(face, face_data.uv_rotation(), state, uvlock);
         let mut corners = [[0.0f32; 5]; 4];
         for (i, unit) in unit_corners.iter().enumerate() {
@@ -153,7 +153,7 @@ fn emit_element(
             let uv = apply_uv(face_data, unit[3], unit[4], uv_rotation);
             corners[i] = [world.x, world.y, world.z, uv[0], uv[1]];
         }
-        emit_quad_abs(mesh, corners, layer, color);
+        emit_quad_abs(mesh, corners, tile, color);
     }
 }
 
@@ -161,7 +161,7 @@ fn emit_quad(
     mesh: &mut BlockMesh,
     origin: Vec3,
     corners: [[f32; 5]; 4],
-    layer: u32,
+    tile: u32,
     color: [u8; 4],
 ) {
     let mut abs = [[0.0f32; 5]; 4];
@@ -174,16 +174,16 @@ fn emit_quad(
             c[4],
         ];
     }
-    emit_quad_abs(mesh, abs, layer, color);
+    emit_quad_abs(mesh, abs, tile, color);
 }
 
-fn emit_quad_abs(mesh: &mut BlockMesh, corners: [[f32; 5]; 4], layer: u32, color: [u8; 4]) {
+fn emit_quad_abs(mesh: &mut BlockMesh, corners: [[f32; 5]; 4], tile: u32, color: [u8; 4]) {
     let base = mesh.vertices.len() as u32;
     for c in corners {
         mesh.vertices.push(BlockVertex {
             position: [c[0], c[1], c[2]],
             uv: [c[3], c[4]],
-            layer,
+            tile,
             color,
         });
     }

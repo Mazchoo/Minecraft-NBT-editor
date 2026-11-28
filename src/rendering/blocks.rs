@@ -17,16 +17,30 @@ use crate::world::World;
 use super::block_mesh::{BlockMesh, BlockVertex};
 use super::visibility::Visibility;
 
-/// Pixels in one texture-array layer.
+/// Pixels in one texture tile.
 const TEXELS: usize = (Config::TEXTURE_SIZE * Config::TEXTURE_SIZE) as usize;
 
-/// CPU-side mesh plus packed texture-array pixels, rebuilt when the world changes.
+/// Side length, in pixels, of one texture page: a layer of the texture array
+/// holding a square grid of tiles.
+const PAGE_SIZE: u32 = Config::TEXTURE_SIZE * Config::TEXTURE_PAGE_TILES;
+
+/// Tiles held by one texture page.
+const TILES_PER_PAGE: usize = (Config::TEXTURE_PAGE_TILES * Config::TEXTURE_PAGE_TILES) as usize;
+
+/// Bytes in one row of a page, padded for `write_texture`.
+const PAGE_ROW_PITCH: usize =
+    (PAGE_SIZE as usize * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+
+/// Bytes in one packed page.
+const PAGE_BYTES: usize = PAGE_ROW_PITCH * PAGE_SIZE as usize;
+
+/// CPU-side mesh plus packed texture-page pixels, rebuilt when the world changes.
 #[derive(Debug, Clone)]
 pub struct GpuMesh {
     pub vertices: Vec<BlockVertex>,
     pub indices: Vec<u32>,
     pub texture_data: Vec<u8>,
-    pub layer_count: u32,
+    pub page_count: u32,
 }
 
 /// GPU resources for textured block meshes, stored in egui_wgpu's `CallbackResources`.
@@ -35,7 +49,6 @@ pub struct BlockRenderer {
     bind_group: wgpu::BindGroup,
     bind_group_layout: wgpu::BindGroupLayout,
     uniform_buffer: wgpu::Buffer,
-    sampler: wgpu::Sampler,
     texture: wgpu::Texture,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
@@ -49,7 +62,7 @@ impl BlockRenderer {
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("blocks_shader"),
-            source: wgpu::ShaderSource::Wgsl(constants::BLOCKS_SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(blocks_shader_source().into()),
         });
 
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -57,13 +70,6 @@ impl BlockRenderer {
             size: std::mem::size_of::<Mat4>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
-        });
-
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("blocks_sampler"),
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            ..Default::default()
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -83,32 +89,20 @@ impl BlockRenderer {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D2Array,
                         multisampled: false,
                     },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
             ],
         });
 
         let missing = textures.missing_image();
-        let (texture_data, layer_count) = pack_layers(std::slice::from_ref(&missing));
-        let texture = create_texture_array(device, layer_count);
-        write_texture_array(queue, &texture, &texture_data, layer_count);
-        let bind_group = make_bind_group(
-            device,
-            &bind_group_layout,
-            &uniform_buffer,
-            &texture,
-            &sampler,
-        );
+        let (texture_data, page_count) = pack_pages(std::slice::from_ref(&missing));
+        let texture = create_texture_array(device, page_count);
+        write_texture_array(queue, &texture, &texture_data, page_count);
+        let bind_group = make_bind_group(device, &bind_group_layout, &uniform_buffer, &texture);
 
         let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("blocks_vertices"),
@@ -179,7 +173,6 @@ impl BlockRenderer {
                 bind_group,
                 bind_group_layout,
                 uniform_buffer,
-                sampler,
                 texture,
                 vertex_buffer,
                 index_buffer,
@@ -188,14 +181,22 @@ impl BlockRenderer {
     }
 
     fn upload_mesh(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mesh: &GpuMesh) {
-        self.texture = create_texture_array(device, mesh.layer_count);
-        write_texture_array(queue, &self.texture, &mesh.texture_data, mesh.layer_count);
+        let max_pages = device.limits().max_texture_array_layers;
+        let page_count = mesh.page_count.min(max_pages);
+        if page_count < mesh.page_count {
+            log::error!(
+                "{} texture pages exceed the device limit of {max_pages}; later textures are dropped",
+                mesh.page_count
+            );
+        }
+        let data = &mesh.texture_data[..PAGE_BYTES * page_count as usize];
+        self.texture = create_texture_array(device, page_count);
+        write_texture_array(queue, &self.texture, data, page_count);
         self.bind_group = make_bind_group(
             device,
             &self.bind_group_layout,
             &self.uniform_buffer,
             &self.texture,
-            &self.sampler,
         );
 
         if mesh.vertices.is_empty() || mesh.indices.is_empty() {
@@ -265,7 +266,7 @@ impl egui_wgpu::CallbackTrait for BlockCallback {
     }
 }
 
-/// Builds a textured mesh for every occupied cell. Layer 0 is always the missing texture.
+/// Builds a textured mesh for every occupied cell. Tile 0 is always the missing texture.
 ///
 /// Only faces that can be seen from outside the structure are emitted: faces
 /// pressed against an occluding neighbour and faces lining sealed cavities are
@@ -281,7 +282,7 @@ pub fn build_gpu_mesh(world: &World, models: &ModelLibrary, textures: &TextureLi
     let mut blocks: Vec<Option<(Block, u8)>> = vec![None; world.palette().len()];
     let mut keys: BTreeMap<String, u32> = BTreeMap::new();
     keys.insert(String::new(), 0);
-    let mut next_layer = 1u32;
+    let mut next_tile = 1u32;
 
     for (_, index) in world.blocks() {
         let slot = &mut blocks[index as usize];
@@ -295,9 +296,9 @@ pub fn build_gpu_mesh(world: &World, models: &ModelLibrary, textures: &TextureLi
         );
         for key in block.texture_keys() {
             keys.entry(key).or_insert_with(|| {
-                let layer = next_layer;
-                next_layer += 1;
-                layer
+                let tile = next_tile;
+                next_tile += 1;
+                tile
             });
         }
         let occlusion = block.occlusion_mask(has_alpha);
@@ -324,33 +325,29 @@ pub fn build_gpu_mesh(world: &World, models: &ModelLibrary, textures: &TextureLi
         );
     }
 
-    let layer_count = next_layer.max(1);
-    let mut layer_images: Vec<Arc<RgbaImage>> = Vec::with_capacity(layer_count as usize);
-    layer_images.push(textures.missing_image());
-    layer_images.resize(layer_count as usize, textures.missing_image());
-    for (key, layer) in &keys {
-        if *layer == 0 {
-            continue;
+    let mut tile_images = vec![textures.missing_image(); next_tile as usize];
+    for (key, tile) in &keys {
+        if *tile != 0 {
+            tile_images[*tile as usize] = textures.get(key);
         }
-        layer_images[*layer as usize] = textures.get(key);
     }
-    let (texture_data, layer_count) = pack_layers(&layer_images);
+    let (texture_data, page_count) = pack_pages(&tile_images);
 
     GpuMesh {
         vertices: mesh.vertices,
         indices: mesh.indices,
         texture_data,
-        layer_count,
+        page_count,
     }
 }
 
-fn create_texture_array(device: &wgpu::Device, layer_count: u32) -> wgpu::Texture {
+fn create_texture_array(device: &wgpu::Device, page_count: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("block_texture_array"),
         size: wgpu::Extent3d {
-            width: Config::TEXTURE_SIZE,
-            height: Config::TEXTURE_SIZE,
-            depth_or_array_layers: layer_count.max(1),
+            width: PAGE_SIZE,
+            height: PAGE_SIZE,
+            depth_or_array_layers: page_count.max(1),
         },
         mip_level_count: 1,
         sample_count: 1,
@@ -365,9 +362,8 @@ fn write_texture_array(
     queue: &wgpu::Queue,
     texture: &wgpu::Texture,
     data: &[u8],
-    layer_count: u32,
+    page_count: u32,
 ) {
-    let row_pitch = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture,
@@ -378,13 +374,13 @@ fn write_texture_array(
         data,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(row_pitch),
-            rows_per_image: Some(Config::TEXTURE_SIZE),
+            bytes_per_row: Some(PAGE_ROW_PITCH as u32),
+            rows_per_image: Some(PAGE_SIZE),
         },
         wgpu::Extent3d {
-            width: Config::TEXTURE_SIZE,
-            height: Config::TEXTURE_SIZE,
-            depth_or_array_layers: layer_count.max(1),
+            width: PAGE_SIZE,
+            height: PAGE_SIZE,
+            depth_or_array_layers: page_count.max(1),
         },
     );
 }
@@ -394,7 +390,6 @@ fn make_bind_group(
     layout: &wgpu::BindGroupLayout,
     uniform_buffer: &wgpu::Buffer,
     texture: &wgpu::Texture,
-    sampler: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
     let view = texture.create_view(&wgpu::TextureViewDescriptor {
         label: Some("block_texture_array_view"),
@@ -413,35 +408,45 @@ fn make_bind_group(
                 binding: 1,
                 resource: wgpu::BindingResource::TextureView(&view),
             },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            },
         ],
     })
 }
 
-fn pack_layers(layers: &[Arc<RgbaImage>]) -> (Vec<u8>, u32) {
-    let count = layers.len().max(1) as u32;
-    let row_pitch = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
-    let layer_size = row_pitch * Config::TEXTURE_SIZE as usize;
-    let mut data = vec![0u8; layer_size * count as usize];
-    for (i, img) in layers.iter().enumerate() {
-        let pixels = sample_layer(img);
-        let base = i * layer_size;
-        for y in 0..Config::TEXTURE_SIZE as usize {
-            let dst = base + y * row_pitch;
-            for x in 0..Config::TEXTURE_SIZE as usize {
-                let px = pixels[y * Config::TEXTURE_SIZE as usize + x];
+/// The block shader with the tile layout prepended as WGSL constants.
+fn blocks_shader_source() -> String {
+    format!(
+        "const TILE_SIZE: u32 = {}u;\nconst PAGE_TILES: u32 = {}u;\n{}",
+        Config::TEXTURE_SIZE,
+        Config::TEXTURE_PAGE_TILES,
+        constants::BLOCKS_SHADER
+    )
+}
+
+/// Packs tiles into pages row by row; tile `i` sits on page
+/// `i / TILES_PER_PAGE`. Returns the pixels and the page count.
+fn pack_pages(tiles: &[Arc<RgbaImage>]) -> (Vec<u8>, u32) {
+    let page_count = tiles.len().div_ceil(TILES_PER_PAGE).max(1);
+    let size = Config::TEXTURE_SIZE as usize;
+    let page_tiles = Config::TEXTURE_PAGE_TILES as usize;
+    let mut data = vec![0u8; PAGE_BYTES * page_count];
+    for (i, img) in tiles.iter().enumerate() {
+        let pixels = sample_tile(img);
+        let slot = i % TILES_PER_PAGE;
+        let base = (i / TILES_PER_PAGE) * PAGE_BYTES
+            + (slot / page_tiles) * size * PAGE_ROW_PITCH
+            + (slot % page_tiles) * size * 4;
+        for y in 0..size {
+            let dst = base + y * PAGE_ROW_PITCH;
+            for x in 0..size {
                 let o = dst + x * 4;
-                data[o..o + 4].copy_from_slice(&px);
+                data[o..o + 4].copy_from_slice(&pixels[y * size + x]);
             }
         }
     }
-    (data, count)
+    (data, page_count as u32)
 }
 
-fn sample_layer(img: &RgbaImage) -> [[u8; 4]; TEXELS] {
+fn sample_tile(img: &RgbaImage) -> [[u8; 4]; TEXELS] {
     let w = img.width().max(1);
     let h = img.height().max(1);
     let frame_h = if h >= w { w } else { h };
@@ -455,4 +460,52 @@ fn sample_layer(img: &RgbaImage) -> [[u8; 4]; TEXELS] {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn solid(rgba: [u8; 4]) -> Arc<RgbaImage> {
+        Arc::new(RgbaImage::from_pixel(
+            Config::TEXTURE_SIZE,
+            Config::TEXTURE_SIZE,
+            image::Rgba(rgba),
+        ))
+    }
+
+    /// First pixel of tile `tile`, read back from packed page data.
+    fn tile_origin_pixel(data: &[u8], tile: usize) -> [u8; 4] {
+        let size = Config::TEXTURE_SIZE as usize;
+        let page_tiles = Config::TEXTURE_PAGE_TILES as usize;
+        let slot = tile % TILES_PER_PAGE;
+        let o = (tile / TILES_PER_PAGE) * PAGE_BYTES
+            + (slot / page_tiles) * size * PAGE_ROW_PITCH
+            + (slot % page_tiles) * size * 4;
+        data[o..o + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn tiles_fill_pages_in_order() {
+        let count = TILES_PER_PAGE + 2;
+        let tiles: Vec<_> = (0..count).map(|i| solid([i as u8, 0, 0, 255])).collect();
+        let (data, pages) = pack_pages(&tiles);
+        assert_eq!(pages, 2);
+        assert_eq!(data.len(), PAGE_BYTES * 2);
+        for i in [0, 1, Config::TEXTURE_PAGE_TILES as usize, TILES_PER_PAGE - 1, count - 1] {
+            assert_eq!(tile_origin_pixel(&data, i), [i as u8, 0, 0, 255]);
+        }
+    }
+
+    #[test]
+    fn block_shader_validates() {
+        use wgpu::naga;
+        let module = naga::front::wgsl::parse_str(&blocks_shader_source()).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
 }

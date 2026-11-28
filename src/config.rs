@@ -13,9 +13,16 @@ impl Config {
     const DEFAULT_MAJOR_LINE_BLOCK_SPACING: i32 = 8;
     const DEFAULT_UNDO_HISTORY_LIMIT: usize = 100;
 
+    // Total texture memory usage in theory:
+    // 4 bytes for rgba * 256 layers * 16^2 (TEXTURE_SIZE) * 16^2 (TEXTURE_PAGE_TILES) = 64MB
+
     /// Width and height, in pixels, of one block texture on the GPU. Larger
     /// source images and animation strips are resampled to this size.
     pub const TEXTURE_SIZE: u32 = 16;
+
+    /// Block textures across (and down) each layer of the GPU texture array.
+    /// Max textures = TEXTURE_PAGE_TILES² × 256 (the device's texture array layer limit).
+    pub const TEXTURE_PAGE_TILES: u32 = 16;
 
     /// Largest structure bounding volume, in cells, searched for enclosed
     /// cavities when culling hidden faces (one byte per cell). Larger

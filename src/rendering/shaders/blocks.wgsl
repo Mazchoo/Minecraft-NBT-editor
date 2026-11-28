@@ -1,3 +1,6 @@
+// TILE_SIZE (texels per tile side) and PAGE_TILES (tiles per page side) are
+// prepended by the renderer.
+
 struct Uniforms {
     view_proj: mat4x4<f32>,
 };
@@ -5,23 +8,21 @@ struct Uniforms {
 @group(0) @binding(0)
 var<uniform> uniforms: Uniforms;
 
+// One layer per page; each page is a PAGE_TILES x PAGE_TILES grid of tiles.
 @group(0) @binding(1)
-var tex_array: texture_2d_array<f32>;
-
-@group(0) @binding(2)
-var tex_sampler: sampler;
+var tex_pages: texture_2d_array<f32>;
 
 struct VsIn {
     @location(0) position: vec3<f32>,
     @location(1) uv: vec2<f32>,
-    @location(2) layer: u32,
+    @location(2) tile: u32,
     @location(3) color: vec4<f32>,
 };
 
 struct VsOut {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) uv: vec2<f32>,
-    @location(1) @interpolate(flat) layer: u32,
+    @location(1) @interpolate(flat) tile: u32,
     @location(2) color: vec4<f32>,
 };
 
@@ -30,14 +31,21 @@ fn vs_main(in: VsIn) -> VsOut {
     var out: VsOut;
     out.clip_position = uniforms.view_proj * vec4<f32>(in.position, 1.0);
     out.uv = in.uv;
-    out.layer = in.layer;
+    out.tile = in.tile;
     out.color = in.color;
     return out;
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    var color = textureSample(tex_array, tex_sampler, in.uv, in.layer);
+    let per_page = PAGE_TILES * PAGE_TILES;
+    let page = in.tile / per_page;
+    let slot = in.tile % per_page;
+    let size = i32(TILE_SIZE);
+    // Nearest texel, clamped to the tile's edge.
+    let texel = clamp(vec2<i32>(floor(in.uv * f32(TILE_SIZE))), vec2<i32>(0), vec2<i32>(size - 1));
+    let origin = vec2<i32>(i32(slot % PAGE_TILES), i32(slot / PAGE_TILES)) * size;
+    var color = textureLoad(tex_pages, origin + texel, page, 0);
     color *= in.color;
     if color.a < 0.1 {
         discard;
