@@ -9,6 +9,7 @@ pub mod element;
 pub mod end_portal;
 pub mod entity_model;
 pub mod head;
+pub mod liquid;
 pub mod sign;
 
 #[allow(unused_imports)] // public module API consumed as drawing and GPU land

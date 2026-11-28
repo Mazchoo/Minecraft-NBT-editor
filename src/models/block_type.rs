@@ -31,6 +31,8 @@ pub enum BlockType {
     /// An end portal or end gateway: no model geometry, drawn from a
     /// hand-built box with the baked surface.
     EndPortal(EndPortalKind),
+    /// Water, lava or a bubble column: no model geometry, drawn as a full cube.
+    Liquid,
     /// No geometry anywhere in the model chain: drawn as an inset placeholder.
     BlockEntity,
     /// Deliberately draws nothing: air, barrier, structure void.
@@ -65,6 +67,9 @@ impl BlockType {
             }
             if let Some(kind) = EndPortalKind::from_name(name) {
                 return Self::EndPortal(kind);
+            }
+            if super::liquid::is_liquid(name) {
+                return Self::Liquid;
             }
             return Self::BlockEntity;
         }
@@ -129,6 +134,10 @@ mod tests {
         assert_eq!(
             BlockType::classify("minecraft:end_gateway", None, false),
             BlockType::EndPortal(EndPortalKind::Gateway)
+        );
+        assert_eq!(
+            BlockType::classify("minecraft:water", None, false),
+            BlockType::Liquid
         );
         assert_eq!(
             BlockType::classify("minecraft:stone", Some("cube_all"), true),

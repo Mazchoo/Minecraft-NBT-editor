@@ -354,6 +354,9 @@ impl Block {
             BlockType::Bed => hand_built(super::bed::elements(&name, &properties)),
             BlockType::Conduit => hand_built(super::conduit::elements()),
             BlockType::EndPortal(kind) => hand_built(kind.elements()),
+            BlockType::Liquid => hand_built(super::liquid::elements(
+                particle_texture.as_deref().unwrap_or(""),
+            )),
             BlockType::BlockEntity => vec![placeholder_part(
                 resolved
                     .parts
@@ -398,6 +401,7 @@ impl Block {
             | BlockType::Bed
             | BlockType::Conduit
             | BlockType::EndPortal(_)
+            | BlockType::Liquid
             | BlockType::BlockEntity
             | BlockType::Invisible => false,
         };
@@ -444,6 +448,7 @@ impl Block {
             | BlockType::Bed
             | BlockType::Conduit
             | BlockType::EndPortal(_)
+            | BlockType::Liquid
             | BlockType::BlockEntity
             | BlockType::Invisible => false,
         }
@@ -485,7 +490,7 @@ impl Block {
                     }
                 }
             }
-            BlockType::Elements => {
+            BlockType::Elements | BlockType::Liquid => {
                 for part in &self.parts {
                     for element in &part.elements {
                         for face in Face::ALL {
@@ -597,6 +602,7 @@ fn compute_covers(block_type: BlockType, parts: &[BlockPart]) -> [bool; 6] {
         | BlockType::Bed
         | BlockType::Conduit
         | BlockType::EndPortal(_)
+        | BlockType::Liquid
         | BlockType::BlockEntity
         | BlockType::Invisible => [false; 6],
         BlockType::Elements => {

@@ -338,7 +338,9 @@ pub(crate) fn tint_color(
         | CustomBlockKey::MangroveLeaves
         | CustomBlockKey::CherryLeaves => FOLIAGE_TINT,
         CustomBlockKey::LilyPad => LILY_PAD_TINT,
-        CustomBlockKey::WaterCauldron => WATER_TINT,
+        CustomBlockKey::WaterCauldron | CustomBlockKey::Water | CustomBlockKey::BubbleColumn => {
+            WATER_TINT
+        }
         _ => NO_TINT,
     }
 }

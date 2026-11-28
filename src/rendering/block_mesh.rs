@@ -56,6 +56,7 @@ impl BlockMesh {
             | BlockType::Bed
             | BlockType::Conduit
             | BlockType::EndPortal(_)
+            | BlockType::Liquid
             | BlockType::BlockEntity => {
                 emit_parts(self, block, origin, tile_of, visible);
             }

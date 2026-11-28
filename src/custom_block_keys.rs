@@ -100,6 +100,12 @@ custom_block_keys! {
 
     WaterCauldron => "water_cauldron",
 
+    /// Drawn by vanilla's fluid renderer.
+    Water => "water",
+    Lava => "lava",
+    /// Drawn as water.
+    BubbleColumn => "bubble_column",
+
     /// Family: one per wood.
     WallHangingSign => "wall_hanging_sign",
     /// Family: one per wood.

@@ -167,7 +167,7 @@ again.
 | `models/block.rs` | `Face`, `Block`, `BlockPart`, `BasicBlock`, `FACE_CORNERS` |
 | `models/block_type.rs` | `BlockType` |
 | `models/element.rs` | `Element`, `ElementFace`, `ElementRotation`, `StateRotation`, tint table |
-| `models/sign.rs`, `models/banner.rs`, `models/chest.rs`, `models/bell.rs`, `models/head.rs`, `models/bed.rs`, `models/conduit.rs`, `models/end_portal.rs` | Hand-built geometry for signs, banners, chests, bells, mob heads, beds, the conduit, the end portal and the end gateway |
+| `models/sign.rs`, `models/banner.rs`, `models/chest.rs`, `models/bell.rs`, `models/head.rs`, `models/bed.rs`, `models/conduit.rs`, `models/end_portal.rs`, `models/liquid.rs` | Hand-built geometry for signs, banners, chests, bells, mob heads, beds, the conduit, the end portal, the end gateway and liquids |
 | `models/entity_model.rs` | `ModelBox`, `Placement`: vanilla entity-model boxes placed in block space; entity atlas tiles |
 | `custom_block_keys.rs` | `CustomBlockKey`: every block key with behaviour its model does not describe |
 | `rendering/block_mesh.rs` | `BlockVertex`, face emission |
@@ -191,6 +191,7 @@ A `Block` is one palette entry: `name`, `properties`, `block_type`, `parts` and 
 | `Bed` | no geometry, `*_bed` | hand-built boxes |
 | `Conduit` | no geometry, `conduit` | hand-built box |
 | `EndPortal(EndPortalKind)` | no geometry, `end_portal` / `end_gateway` | hand-built box |
+| `Liquid` | no geometry, `water` / `lava` / `bubble_column` | full cube |
 | `BlockEntity` | any other block with no geometry | inset placeholder cube |
 | `Basic(BasicBlock)` | parent `cube_all` or `cube_column`, no property rotation | full-cube fast path |
 | `Elements` | everything else | element list |
@@ -292,6 +293,8 @@ more than one part.
 *   `Conduit`: an inactive conduit's 6x6x6 shell at the centre of the cell, from the `base` atlas.
 *   `EndPortal`: unshaded, `end_portal_surface` on every face drawn. The end portal is 6 to 12 units
     up, top and bottom only. The end gateway is a full cube, each face culled by its neighbour.
+*   `Liquid`: a full cube from the `particle` texture, each face culled by its neighbour. Water and
+    bubble columns are tinted water blue.
 
 Entity-model boxes are placed as vanilla's renderer places them, Y down in the model, and each
 face draws the tile of the unwrapped face that lands there, with the UV orientation and rotation
@@ -326,7 +329,8 @@ when the world is marked dirty.
     only unreached space, and geometry inside it, are skipped. Limited to
     `Config::MAX_CAVITY_FLOOD_CELLS`; larger structures use neighbour culling only.
 *   `Block::occlusion_mask` gives the sides a block fully hides. `Invisible`, `BlockEntity`, `Sign`,
-    `Banner`, `Chest`, `Head`, `Bed`, `Conduit` and `EndPortal` hide nothing.
+    `Banner`, `Chest`, `Head`, `Bed`, `Conduit` and `EndPortal` hide nothing. `Liquid` hides the
+    sides whose texture is opaque.
 
 ---
 
@@ -422,6 +426,7 @@ translation, rotation, and line, cuboid and cylinder placement.
 ## 8. Open Issues
 
 - Liquids needs to be treated like full blocks
+- Full block should be placed below highlighted face (if there is space) else on top
 - Placeholder block should not cull faces of anything around it
 - Check transparent blocks do not cull faces
 - Going below the ground should make the ground unselectable
@@ -430,5 +435,6 @@ translation, rotation, and line, cuboid and cylinder placement.
 - F will cycle though variants of a block
 - T will push the current block forward
 - G will duplicate the current selected block
-- Current selected tool should be known
+- Current selected tool should be shown with symbol
+- Grid should extend based on placed blocks
 - Support mods block import
