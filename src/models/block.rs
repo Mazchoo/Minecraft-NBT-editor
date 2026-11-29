@@ -117,6 +117,16 @@ impl Face {
         }
     }
 
+    /// Value of the `axis` blockstate property for the axis this face is
+    /// perpendicular to.
+    pub fn axis_name(self) -> &'static str {
+        match self {
+            Self::West | Self::East => "x",
+            Self::Down | Self::Up => "y",
+            Self::North | Self::South => "z",
+        }
+    }
+
     pub fn index(self) -> usize {
         self as usize
     }

@@ -1,13 +1,15 @@
 use glam::IVec3;
 
 use super::{PlaceBlock, Transaction};
-use crate::constants::FACING_PROPERTY;
+use crate::constants::{AXIS_PROPERTY, FACING_PROPERTY};
 use crate::models::Face;
 use crate::world::{BlockState, World};
 
 /// Places one block in an empty cell with its bottom facing the block it was
-/// placed against: `facing` is set to the face that was clicked, so the block
-/// points away from it. Undo is the same as for [`PlaceBlock`].
+/// placed against. A block with an `axis` property (logs, pillars) lies along
+/// the axis through the clicked face; any other block has `facing` set to the
+/// clicked face, so it points away from it. Undo is the same as for
+/// [`PlaceBlock`].
 pub struct PlaceBlockFacing {
     placement: PlaceBlock,
 }
@@ -16,9 +18,15 @@ impl PlaceBlockFacing {
     /// `state` is the palette entry to put in `cell`; `facing` is the face of
     /// the neighbouring block that `cell` sits against.
     pub fn new(cell: IVec3, mut state: BlockState, facing: Face) -> Self {
-        state
-            .properties
-            .insert(FACING_PROPERTY.to_owned(), facing.name().to_owned());
+        if state.properties.contains_key(AXIS_PROPERTY) {
+            state
+                .properties
+                .insert(AXIS_PROPERTY.to_owned(), facing.axis_name().to_owned());
+        } else {
+            state
+                .properties
+                .insert(FACING_PROPERTY.to_owned(), facing.name().to_owned());
+        }
         Self {
             placement: PlaceBlock::new(cell, state),
         }
@@ -56,6 +64,30 @@ mod tests {
             placed.properties.get(FACING_PROPERTY).map(String::as_str),
             Some("east")
         );
+    }
+
+    #[test]
+    fn log_lies_along_the_axis_through_the_clicked_face() {
+        for (face, axis) in [
+            (Face::Down, "y"),
+            (Face::Up, "y"),
+            (Face::North, "z"),
+            (Face::South, "z"),
+            (Face::West, "x"),
+            (Face::East, "x"),
+        ] {
+            let mut log = state("oak_log");
+            log.properties
+                .insert(AXIS_PROPERTY.to_owned(), "y".to_owned());
+            let mut world = World::new();
+            PlaceBlockFacing::new(IVec3::ZERO, log, face).apply(&mut world);
+            let placed = world.get(IVec3::ZERO).unwrap();
+            assert_eq!(
+                placed.properties.get(AXIS_PROPERTY).map(String::as_str),
+                Some(axis)
+            );
+            assert!(!placed.properties.contains_key(FACING_PROPERTY));
+        }
     }
 
     #[test]

@@ -33,7 +33,7 @@ impl Config {
     /// volume searched for cavities, when the limit above leaves room.
     /// Building outward stays inside the searched volume for this many
     /// blocks before the whole volume is searched again.
-    pub const CAVITY_GRID_MARGIN: i32 = 8;
+    pub const CAVITY_GRID_MARGIN: i32 = 16;
 
     /// Width, height and depth, in blocks, of one mesh chunk. Changing a
     /// block rebuilds only the chunks it can affect.
