@@ -17,7 +17,20 @@ pub use block_state::BlockState;
 pub struct World {
     palette: Vec<BlockState>,
     blocks: HashMap<IVec3, u32>,
-    dirty: bool,
+    /// Cells placed into or removed from since the changes were last taken.
+    changed: Vec<IVec3>,
+    /// Set when more than the cells in `changed` may be out of date.
+    stale: bool,
+}
+
+/// What changed in a [`World`] since [`World::take_changes`] was last called.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Changes {
+    /// Only these cells, in the order they changed. A cell changed more than
+    /// once is listed each time.
+    Cells(Vec<IVec3>),
+    /// Anything may have changed.
+    All,
 }
 
 impl World {
@@ -37,7 +50,8 @@ impl World {
         Self {
             palette,
             blocks,
-            dirty: true,
+            changed: Vec::new(),
+            stale: true,
         }
     }
 
@@ -71,15 +85,22 @@ impl World {
         }
         let index = self.palette_index(state);
         self.blocks.insert(cell, index);
-        self.dirty = true;
+        self.changed.push(cell);
         true
     }
 
     /// Removes the block in `cell`. Returns whether a block was there.
     pub fn remove(&mut self, cell: IVec3) -> bool {
         let removed = self.blocks.remove(&cell).is_some();
-        self.dirty |= removed;
+        if removed {
+            self.changed.push(cell);
+        }
         removed
+    }
+
+    /// Palette index of the block in `cell`, if any.
+    pub fn state_index(&self, cell: IVec3) -> Option<u32> {
+        self.blocks.get(&cell).copied()
     }
 
     /// Every palette entry, indexed by the `state` values from [`Self::blocks`].
@@ -92,15 +113,20 @@ impl World {
         self.blocks.iter().map(|(cell, state)| (*cell, *state))
     }
 
-    /// Marks the GPU mesh out of date (for example after a model-cache reload).
+    /// Marks everything drawn from the world out of date (for example after
+    /// a model-cache reload).
     pub fn mark_dirty(&mut self) {
-        self.dirty = true;
+        self.stale = true;
     }
 
-    pub fn take_dirty(&mut self) -> bool {
-        let dirty = self.dirty;
-        self.dirty = false;
-        dirty
+    /// The changes since the last call. `Cells` is empty when nothing changed.
+    pub fn take_changes(&mut self) -> Changes {
+        let cells = std::mem::take(&mut self.changed);
+        if std::mem::take(&mut self.stale) {
+            Changes::All
+        } else {
+            Changes::Cells(cells)
+        }
     }
 
     fn palette_index(&mut self, state: &BlockState) -> u32 {
@@ -152,12 +178,12 @@ mod tests {
     fn remove_clears_occupied_cell_and_ignores_empty() {
         let mut world = World::new();
         world.place(IVec3::ZERO, &state("stone"));
-        world.take_dirty();
+        world.take_changes();
         assert!(!world.remove(IVec3::X));
-        assert!(!world.take_dirty());
+        assert_eq!(world.take_changes(), Changes::Cells(vec![]));
         assert!(world.remove(IVec3::ZERO));
         assert!(world.blocks.is_empty());
-        assert!(world.take_dirty());
+        assert_eq!(world.take_changes(), Changes::Cells(vec![IVec3::ZERO]));
     }
 
     #[test]
@@ -172,13 +198,21 @@ mod tests {
     }
 
     #[test]
-    fn take_dirty_clears_after_place() {
+    fn take_changes_lists_changed_cells_once() {
         let mut world = World::new();
-        assert!(!world.take_dirty());
-        world.place(IVec3::new(1, 0, 0), &state("oak_planks"));
-        assert!(world.take_dirty());
-        assert!(!world.take_dirty());
+        assert_eq!(world.take_changes(), Changes::Cells(vec![]));
+        world.place(IVec3::X, &state("oak_planks"));
+        assert_eq!(world.state_index(IVec3::X), Some(0));
+        assert_eq!(world.take_changes(), Changes::Cells(vec![IVec3::X]));
+        assert_eq!(world.take_changes(), Changes::Cells(vec![]));
+    }
+
+    #[test]
+    fn mark_dirty_reports_everything_changed() {
+        let mut world = World::new();
+        world.place(IVec3::X, &state("oak_planks"));
         world.mark_dirty();
-        assert!(world.take_dirty());
+        assert_eq!(world.take_changes(), Changes::All);
+        assert_eq!(world.take_changes(), Changes::Cells(vec![]));
     }
 }

@@ -34,6 +34,7 @@ impl Transaction for PlaceBlock {
 mod tests {
     use super::*;
     use crate::transactions::testing::{assert_reversible, snapshot};
+    use crate::world::Changes;
 
     fn state(id: &str) -> BlockState {
         BlockState::default_of(id)
@@ -70,13 +71,13 @@ mod tests {
     }
 
     #[test]
-    fn undo_marks_world_dirty() {
+    fn undo_reports_the_cell_changed() {
         let mut world = World::new();
         let mut placement = PlaceBlock::new(IVec3::ZERO, state("stone"));
         placement.apply(&mut world);
-        world.take_dirty();
+        world.take_changes();
         placement.undo(&mut world);
-        assert!(world.take_dirty());
+        assert_eq!(world.take_changes(), Changes::Cells(vec![IVec3::ZERO]));
     }
 
     #[test]

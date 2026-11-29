@@ -80,14 +80,17 @@ mod tests {
     }
 
     #[test]
-    fn undo_marks_world_dirty() {
+    fn undo_reports_the_cell_changed() {
         let mut world = World::new();
         world.place(IVec3::ZERO, &state("stone"));
         let mut removal = RemoveBlock::new(IVec3::ZERO);
         removal.apply(&mut world);
-        world.take_dirty();
+        world.take_changes();
         removal.undo(&mut world);
-        assert!(world.take_dirty());
+        assert_eq!(
+            world.take_changes(),
+            crate::world::Changes::Cells(vec![IVec3::ZERO])
+        );
     }
 
     #[test]

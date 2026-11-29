@@ -2,8 +2,6 @@ pub mod camera;
 mod key_events;
 pub mod raycast;
 
-use std::sync::Arc;
-
 use eframe::egui;
 use glam::Vec3;
 
@@ -12,7 +10,7 @@ use key_events::{cursor_ndc, handle_input};
 
 use crate::block_models::ModelLibrary;
 use crate::config::Config;
-use crate::rendering::{self, Highlight, Scene};
+use crate::rendering::{self, Highlight, Scene, SceneMesh};
 use crate::textures::TextureLibrary;
 use crate::transactions::{History, PlaceBlock, PlaceBlockFacing, RemoveBlock};
 use crate::world::{BlockState, World};
@@ -26,6 +24,8 @@ pub struct Viewport {
     /// Toggled by E. While on, a click places the block with its bottom
     /// facing the highlighted face.
     facing_mode: bool,
+    /// Block meshes of the world being shown.
+    scene_mesh: SceneMesh,
 }
 
 impl Viewport {
@@ -34,6 +34,7 @@ impl Viewport {
             camera: Camera::default(),
             orbit_pivot: None,
             facing_mode: false,
+            scene_mesh: SceneMesh::new(),
         }
     }
 
@@ -120,16 +121,14 @@ impl Viewport {
             ui.ctx().request_repaint();
         }
 
-        let mesh = world
-            .take_dirty()
-            .then(|| Arc::new(rendering::build_gpu_mesh(world, models, textures)));
+        self.scene_mesh.update(world, models, textures);
 
         rendering::paint(
             ui.painter(),
             rect,
             Scene {
                 view_proj: self.camera.view_proj(aspect),
-                mesh,
+                mesh_updates: self.scene_mesh.updates(),
                 highlight: hit.map(|hit| Highlight {
                     cell: hit.cell,
                     face: hit.face,

@@ -217,7 +217,7 @@ mod tests {
     #[test]
     fn imported_world_needs_a_mesh_rebuild() {
         let mut world = from_bytes(&sample()).unwrap();
-        assert!(world.take_dirty());
+        assert_eq!(world.take_changes(), crate::world::Changes::All);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Everything that draws the 3D viewport: mesh building, face culling, GPU
 //! pipelines and shaders. The rest of the editor describes *what* to draw
-//! through [`init`], [`build_gpu_mesh`] and [`paint`], and never touches wgpu.
+//! through [`init`], [`SceneMesh`] and [`paint`], and never touches wgpu.
 
 mod block_mesh;
 mod blocks;
@@ -8,9 +8,8 @@ mod common;
 mod grid;
 mod grid_mesh;
 mod highlight;
+mod scene_mesh;
 mod visibility;
-
-use std::sync::Arc;
 
 use eframe::egui;
 use eframe::egui_wgpu::Callback;
@@ -18,15 +17,14 @@ use glam::Mat4;
 
 use crate::textures::TextureLibrary;
 
-pub use blocks::{GpuMesh, build_gpu_mesh};
 pub use highlight::Highlight;
+pub use scene_mesh::{MeshUpdates, SceneMesh};
 
 /// What the viewport shows this frame.
 pub struct Scene {
     pub view_proj: Mat4,
-    /// A freshly built block mesh to upload, or `None` to keep drawing the
-    /// last one.
-    pub mesh: Option<Arc<GpuMesh>>,
+    /// Block mesh changes to upload before drawing.
+    pub mesh_updates: MeshUpdates,
     /// Block face to overlay as the placement target.
     pub highlight: Option<Highlight>,
 }
@@ -47,12 +45,15 @@ pub fn init(cc: &eframe::CreationContext<'_>, textures: &TextureLibrary) {
 pub fn paint(painter: &egui::Painter, rect: egui::Rect, scene: Scene) {
     let Scene {
         view_proj,
-        mesh,
+        mesh_updates,
         highlight,
     } = scene;
     painter.add(Callback::new_paint_callback(
         rect,
-        blocks::BlockCallback { view_proj, mesh },
+        blocks::BlockCallback {
+            view_proj,
+            updates: mesh_updates,
+        },
     ));
     painter.add(Callback::new_paint_callback(
         rect,

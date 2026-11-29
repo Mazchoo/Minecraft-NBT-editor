@@ -101,8 +101,9 @@ src/
     camera.rs            # camera state, view/projection math, zoom + pan logic
     raycast.rs           # cursor ray to block face picking
   rendering/             # the only module that touches wgpu
-    mod.rs               # public surface: init, build_gpu_mesh, paint(Scene)
-    blocks.rs            # block pipeline, texture array, world -> GPU mesh
+    mod.rs               # public surface: init, SceneMesh, paint(Scene)
+    scene_mesh.rs        # world changes -> per-chunk meshes
+    blocks.rs            # block pipeline, texture array, per-chunk GPU buffers
     block_mesh.rs        # per-block face emission (vertices, UVs, shading)
     visibility.rs        # face culling: occluding neighbours + sealed cavities
     grid.rs              # grid pipeline

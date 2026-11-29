@@ -1,21 +1,18 @@
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::egui;
 use eframe::egui_wgpu::{self, RenderState, wgpu};
 use eframe::wgpu::util::DeviceExt;
-use glam::Mat4;
+use glam::{IVec3, Mat4};
 use image::RgbaImage;
 
-use crate::block_models::ModelLibrary;
 use crate::config::Config;
 use crate::constants;
-use crate::models::Block;
 use crate::textures::TextureLibrary;
-use crate::world::World;
 
 use super::block_mesh::{BlockMesh, BlockVertex};
-use super::visibility::Visibility;
+use super::scene_mesh::{MeshUpdate, MeshUpdates};
 
 /// Pixels in one texture tile.
 const TEXELS: usize = (Config::TEXTURE_SIZE * Config::TEXTURE_SIZE) as usize;
@@ -34,13 +31,19 @@ const PAGE_ROW_PITCH: usize =
 /// Bytes in one packed page.
 const PAGE_BYTES: usize = PAGE_ROW_PITCH * PAGE_SIZE as usize;
 
-/// CPU-side mesh plus packed texture-page pixels, rebuilt when the world changes.
+/// Packed pixels of the texture pages: `page_count` layers of the texture
+/// array, one after another.
 #[derive(Debug, Clone)]
-pub struct GpuMesh {
-    pub vertices: Vec<BlockVertex>,
-    pub indices: Vec<u32>,
-    pub texture_data: Vec<u8>,
+pub struct TexturePages {
+    pub data: Vec<u8>,
     pub page_count: u32,
+}
+
+/// Vertex and index buffers of one mesh chunk.
+struct ChunkBuffers {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    index_count: u32,
 }
 
 /// GPU resources for textured block meshes, stored in egui_wgpu's `CallbackResources`.
@@ -50,9 +53,8 @@ pub struct BlockRenderer {
     bind_group_layout: wgpu::BindGroupLayout,
     uniform_buffer: wgpu::Buffer,
     texture: wgpu::Texture,
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
-    index_count: u32,
+    /// Buffers of every chunk that draws anything, by chunk coordinate.
+    chunks: HashMap<IVec3, ChunkBuffers>,
 }
 
 impl BlockRenderer {
@@ -99,23 +101,10 @@ impl BlockRenderer {
         });
 
         let missing = textures.missing_image();
-        let (texture_data, page_count) = pack_pages(std::slice::from_ref(&missing));
-        let texture = create_texture_array(device, page_count);
-        write_texture_array(queue, &texture, &texture_data, page_count);
+        let pages = pack_pages(std::slice::from_ref(&missing));
+        let texture = create_texture_array(device, pages.page_count);
+        write_texture_array(queue, &texture, &pages.data, pages.page_count);
         let bind_group = make_bind_group(device, &bind_group_layout, &uniform_buffer, &texture);
-
-        let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("blocks_vertices"),
-            size: std::mem::size_of::<BlockVertex>() as u64,
-            usage: wgpu::BufferUsages::VERTEX,
-            mapped_at_creation: false,
-        });
-        let index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("blocks_indices"),
-            size: std::mem::size_of::<u32>() as u64 * 3,
-            usage: wgpu::BufferUsages::INDEX,
-            mapped_at_creation: false,
-        });
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("blocks_pipeline_layout"),
@@ -174,22 +163,40 @@ impl BlockRenderer {
                 bind_group_layout,
                 uniform_buffer,
                 texture,
-                vertex_buffer,
-                index_buffer,
-                index_count: 0,
+                chunks: HashMap::new(),
             });
     }
 
-    fn upload_mesh(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mesh: &GpuMesh) {
+    fn apply(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, update: MeshUpdate) {
+        if update.reset {
+            self.chunks.clear();
+        }
+        if let Some(pages) = &update.textures {
+            self.upload_textures(device, queue, pages);
+        }
+        for (chunk, mesh) in update.chunks {
+            match ChunkBuffers::new(device, &mesh) {
+                Some(buffers) => self.chunks.insert(chunk, buffers),
+                None => self.chunks.remove(&chunk),
+            };
+        }
+    }
+
+    fn upload_textures(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pages: &TexturePages,
+    ) {
         let max_pages = device.limits().max_texture_array_layers;
-        let page_count = mesh.page_count.min(max_pages);
-        if page_count < mesh.page_count {
+        let page_count = pages.page_count.min(max_pages);
+        if page_count < pages.page_count {
             log::error!(
                 "{} texture pages exceed the device limit of {max_pages}; later textures are dropped",
-                mesh.page_count
+                pages.page_count
             );
         }
-        let data = &mesh.texture_data[..PAGE_BYTES * page_count as usize];
+        let data = &pages.data[..PAGE_BYTES * page_count as usize];
         self.texture = create_texture_array(device, page_count);
         write_texture_array(queue, &self.texture, data, page_count);
         self.bind_group = make_bind_group(
@@ -198,29 +205,35 @@ impl BlockRenderer {
             &self.uniform_buffer,
             &self.texture,
         );
+    }
+}
 
+impl ChunkBuffers {
+    /// `None` when `mesh` draws nothing.
+    fn new(device: &wgpu::Device, mesh: &BlockMesh) -> Option<Self> {
         if mesh.vertices.is_empty() || mesh.indices.is_empty() {
-            self.index_count = 0;
-            return;
+            return None;
         }
-
-        self.vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("blocks_vertices"),
-            contents: bytemuck::cast_slice(&mesh.vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        self.index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("blocks_indices"),
-            contents: bytemuck::cast_slice(&mesh.indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
-        self.index_count = mesh.indices.len() as u32;
+        Some(Self {
+            vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("blocks_vertices"),
+                contents: bytemuck::cast_slice(&mesh.vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+            indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("blocks_indices"),
+                contents: bytemuck::cast_slice(&mesh.indices),
+                usage: wgpu::BufferUsages::INDEX,
+            }),
+            index_count: mesh.indices.len() as u32,
+        })
     }
 }
 
 pub struct BlockCallback {
     pub view_proj: Mat4,
-    pub mesh: Option<Arc<GpuMesh>>,
+    /// Mesh changes to upload before drawing.
+    pub updates: MeshUpdates,
 }
 
 impl egui_wgpu::CallbackTrait for BlockCallback {
@@ -240,8 +253,8 @@ impl egui_wgpu::CallbackTrait for BlockCallback {
             0,
             bytemuck::cast_slice(&self.view_proj.to_cols_array()),
         );
-        if let Some(mesh) = &self.mesh {
-            renderer.upload_mesh(device, queue, mesh);
+        for update in self.updates.take() {
+            renderer.apply(device, queue, update);
         }
         Vec::new()
     }
@@ -255,89 +268,16 @@ impl egui_wgpu::CallbackTrait for BlockCallback {
         let renderer: &BlockRenderer = callback_resources
             .get()
             .expect("BlockRenderer not initialized");
-        if renderer.index_count == 0 {
+        if renderer.chunks.is_empty() {
             return;
         }
         render_pass.set_pipeline(&renderer.pipeline);
         render_pass.set_bind_group(0, &renderer.bind_group, &[]);
-        render_pass.set_vertex_buffer(0, renderer.vertex_buffer.slice(..));
-        render_pass.set_index_buffer(renderer.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-        render_pass.draw_indexed(0..renderer.index_count, 0, 0..1);
-    }
-}
-
-/// Builds a textured mesh for every occupied cell. Tile 0 is always the missing texture.
-///
-/// Only faces that can be seen from outside the structure are emitted: faces
-/// pressed against an occluding neighbour and faces lining sealed cavities are
-/// dropped (see [`Visibility`]).
-pub fn build_gpu_mesh(world: &World, models: &ModelLibrary, textures: &TextureLibrary) -> GpuMesh {
-    let has_alpha = |key: &str| {
-        textures
-            .get_record(key)
-            .is_some_and(|texture| texture.has_alpha())
-    };
-    // Per palette entry in use, the drawable block and the sides of its cell
-    // it hides completely. Each entry resolves once however many cells use it.
-    let mut blocks: Vec<Option<(Block, u8)>> = vec![None; world.palette().len()];
-    let mut keys: BTreeMap<String, u32> = BTreeMap::new();
-    keys.insert(String::new(), 0);
-    let mut next_tile = 1u32;
-
-    for (_, index) in world.blocks() {
-        let slot = &mut blocks[index as usize];
-        if slot.is_some() {
-            continue;
+        for chunk in renderer.chunks.values() {
+            render_pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+            render_pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
+            render_pass.draw_indexed(0..chunk.index_count, 0, 0..1);
         }
-        let state = &world.palette()[index as usize];
-        let block = Block::from_resolved(
-            state.name.as_str(),
-            &models.resolve(&state.name, &state.properties),
-        );
-        for key in block.texture_keys() {
-            keys.entry(key).or_insert_with(|| {
-                let tile = next_tile;
-                next_tile += 1;
-                tile
-            });
-        }
-        let occlusion = block.occlusion_mask(has_alpha);
-        *slot = Some((block, occlusion));
-    }
-    let block_of = |index: u32| blocks[index as usize].as_ref();
-
-    let visibility = Visibility::compute(
-        world
-            .blocks()
-            .filter_map(|(cell, index)| block_of(index).map(|(_, occlusion)| (cell, *occlusion))),
-    );
-
-    let mut mesh = BlockMesh::default();
-    for (cell, index) in world.blocks() {
-        let Some((block, _)) = block_of(index) else {
-            continue;
-        };
-        mesh.place_culled(
-            block,
-            cell,
-            |key| keys.get(key).copied().unwrap_or(0),
-            |face| visibility.face_visible(cell, face),
-        );
-    }
-
-    let mut tile_images = vec![textures.missing_image(); next_tile as usize];
-    for (key, tile) in &keys {
-        if *tile != 0 {
-            tile_images[*tile as usize] = textures.get(key);
-        }
-    }
-    let (texture_data, page_count) = pack_pages(&tile_images);
-
-    GpuMesh {
-        vertices: mesh.vertices,
-        indices: mesh.indices,
-        texture_data,
-        page_count,
     }
 }
 
@@ -423,8 +363,8 @@ fn blocks_shader_source() -> String {
 }
 
 /// Packs tiles into pages row by row; tile `i` sits on page
-/// `i / TILES_PER_PAGE`. Returns the pixels and the page count.
-fn pack_pages(tiles: &[Arc<RgbaImage>]) -> (Vec<u8>, u32) {
+/// `i / TILES_PER_PAGE`.
+pub(super) fn pack_pages(tiles: &[Arc<RgbaImage>]) -> TexturePages {
     let page_count = tiles.len().div_ceil(TILES_PER_PAGE).max(1);
     let size = Config::TEXTURE_SIZE as usize;
     let page_tiles = Config::TEXTURE_PAGE_TILES as usize;
@@ -443,7 +383,10 @@ fn pack_pages(tiles: &[Arc<RgbaImage>]) -> (Vec<u8>, u32) {
             }
         }
     }
-    (data, page_count as u32)
+    TexturePages {
+        data,
+        page_count: page_count as u32,
+    }
 }
 
 fn sample_tile(img: &RgbaImage) -> [[u8; 4]; TEXELS] {
@@ -489,8 +432,8 @@ mod tests {
     fn tiles_fill_pages_in_order() {
         let count = TILES_PER_PAGE + 2;
         let tiles: Vec<_> = (0..count).map(|i| solid([i as u8, 0, 0, 255])).collect();
-        let (data, pages) = pack_pages(&tiles);
-        assert_eq!(pages, 2);
+        let TexturePages { data, page_count } = pack_pages(&tiles);
+        assert_eq!(page_count, 2);
         assert_eq!(data.len(), PAGE_BYTES * 2);
         for i in [0, 1, Config::TEXTURE_PAGE_TILES as usize, TILES_PER_PAGE - 1, count - 1] {
             assert_eq!(tile_origin_pixel(&data, i), [i as u8, 0, 0, 255]);
