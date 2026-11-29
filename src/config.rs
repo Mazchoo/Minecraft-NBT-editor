@@ -32,7 +32,7 @@ impl Config {
     /// Empty cells kept on every side of a structure's bounding box in the
     /// volume searched for cavities, when the limit above leaves room.
     /// Building outward stays inside the searched volume for this many
-    /// blocks before the whole volume is searched again.
+    /// blocks before the volume is enlarged.
     pub const CAVITY_GRID_MARGIN: i32 = 16;
 
     /// Width, height and depth, in blocks, of one mesh chunk. Changing a

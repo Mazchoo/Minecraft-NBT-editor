@@ -73,8 +73,9 @@ impl Visibility {
     ///
     /// `exposure_changed` is called for every cell whose [`Self::is_exposed`]
     /// answer changed as a result, possibly more than once per cell. The work
-    /// is local to `cell` unless the edit may have sealed a cavity or lies
-    /// outside the flooded volume; then the whole volume is flooded again.
+    /// is local to `cell` unless the edit may have sealed a cavity; then the
+    /// whole volume is flooded again. A block outside the flooded volume
+    /// enlarges it without flooding.
     pub fn set_mask(
         &mut self,
         cell: IVec3,
@@ -91,6 +92,15 @@ impl Visibility {
         } else {
             self.occluders.insert(cell, mask);
             self.bounds = grow(self.bounds, cell);
+        }
+        // A block past the flooded volume: enlarge the grid around it rather
+        // than flooding again. Only a new occluder can lie out there.
+        if let Exterior::Flooded(grid) = &mut self.exterior
+            && !grid.is_interior(cell)
+            && let Some((lo, hi)) = self.bounds
+            && let Some(regrown) = grid.regrown(lo, hi)
+        {
+            *grid = regrown;
         }
         let updated = match &mut self.exterior {
             Exterior::Flooded(grid) => grid.set_mask(cell, old, mask, &mut *exposure_changed),
@@ -223,6 +233,29 @@ impl Grid {
             })
     }
 
+    /// A grid around the box `lo..=hi`, which holds every occluder, keeping
+    /// this grid's cells where the two overlap. Cells this grid does not
+    /// cover lie outside every occluder it was flooded around, so they are
+    /// reached. `None` when the box exceeds the flood limit.
+    fn regrown(&self, lo: IVec3, hi: IVec3) -> Option<Self> {
+        let mut grid = Self::new(lo, hi)?;
+        grid.cells.fill(REACHED);
+        let from = self.min.max(grid.min);
+        let to = (self.min + self.size).min(grid.min + grid.size);
+        if from.cmplt(to).all() {
+            let len = (to.x - from.x) as usize;
+            for z in from.z..to.z {
+                for y in from.y..to.y {
+                    let row = IVec3::new(from.x, y, z);
+                    let src = self.index(row).expect("row in the old grid");
+                    let dst = grid.index(row).expect("row in the new grid");
+                    grid.cells[dst..dst + len].copy_from_slice(&self.cells[src..src + len]);
+                }
+            }
+        }
+        Some(grid)
+    }
+
     fn index(&self, cell: IVec3) -> Option<usize> {
         let p = cell - self.min;
         if p.cmplt(IVec3::ZERO).any() || p.cmpge(self.size).any() {
@@ -274,8 +307,8 @@ impl Grid {
 
     /// Changes the mask of `cell` from `old` to `new` and repairs the flood
     /// around it. Returns `false` when that takes a fresh flood: the cell is
-    /// outside the grid's interior, or covering its sides may have cut some
-    /// space off from the exterior.
+    /// outside the grid's interior (the grid could not be enlarged), or
+    /// covering its sides may have cut some space off from the exterior.
     fn set_mask(
         &mut self,
         cell: IVec3,
