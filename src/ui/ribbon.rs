@@ -8,12 +8,23 @@ pub enum Action {
     ImportNbt(PathBuf),
 }
 
+/// Imports running in the background. Each disables its own menu entry and
+/// shows a spinner.
+#[derive(Clone, Copy)]
+pub struct Busy {
+    pub jar: bool,
+    pub nbt: bool,
+}
+
 /// `needs_reimport` shows a notice that the cached jar data is out of date.
-pub fn show(ui: &mut egui::Ui, import_busy: bool, needs_reimport: bool) -> Option<Action> {
+pub fn show(ui: &mut egui::Ui, busy: Busy, needs_reimport: bool) -> Option<Action> {
     let mut action = None;
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| {
-            if ui.button("Import NBT").clicked() {
+            if ui
+                .add_enabled(!busy.nbt, egui::Button::new("Import NBT"))
+                .clicked()
+            {
                 ui.close();
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("Structure NBT", &["nbt"])
@@ -24,7 +35,7 @@ pub fn show(ui: &mut egui::Ui, import_busy: bool, needs_reimport: bool) -> Optio
                 }
             }
             if ui
-                .add_enabled(!import_busy, egui::Button::new("Set Minecraft Jar"))
+                .add_enabled(!busy.jar, egui::Button::new("Set Minecraft Jar"))
                 .clicked()
             {
                 ui.close();
@@ -37,9 +48,15 @@ pub fn show(ui: &mut egui::Ui, import_busy: bool, needs_reimport: bool) -> Optio
                 }
             }
         });
-        if import_busy {
+        let busy_label = match (busy.jar, busy.nbt) {
+            (true, true) => Some("Importing jar and NBT…"),
+            (true, false) => Some("Importing jar…"),
+            (false, true) => Some("Importing NBT…"),
+            (false, false) => None,
+        };
+        if let Some(label) = busy_label {
             ui.spinner();
-            ui.label("Importing jar…");
+            ui.label(label);
             ui.ctx().request_repaint();
         } else if needs_reimport {
             ui.colored_label(

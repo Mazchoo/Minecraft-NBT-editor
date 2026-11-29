@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use crate::block_models::ModelLibrary;
 use crate::config::{CONFIG, Config};
 use crate::constants::HOTBAR_LABEL_WIDTH_FRACTION;
 use crate::import::jar::{ImportedAssets, JarError, import_from_jar};
-use crate::import::nbt;
+use crate::import::nbt::{self, StructureError};
 use crate::rendering;
 use crate::textures::TextureLibrary;
 use crate::transactions::History;
@@ -22,6 +22,11 @@ use crate::world::{BlockState, World};
 struct PendingJarImport {
     path: PathBuf,
     rx: mpsc::Receiver<Result<ImportedAssets, JarError>>,
+}
+
+struct PendingNbtImport {
+    path: PathBuf,
+    rx: mpsc::Receiver<Result<World, StructureError>>,
 }
 
 pub struct App {
@@ -41,6 +46,7 @@ pub struct App {
     textures: TextureLibrary,
     models: ModelLibrary,
     jar_import: Option<PendingJarImport>,
+    nbt_import: Option<PendingNbtImport>,
 }
 
 impl App {
@@ -69,6 +75,7 @@ impl App {
             textures,
             models,
             jar_import: None,
+            nbt_import: None,
         }
     }
 
@@ -186,22 +193,50 @@ impl App {
         self.jar_import = Some(PendingJarImport { path, rx });
     }
 
-    /// Replaces the world with the structure file at `path` and points the
-    /// camera at it. The undo history belongs to the old world and is dropped.
-    /// On failure the current world is kept.
-    fn import_nbt(&mut self, path: &Path) {
-        match nbt::load(path) {
-            Ok(world) => {
-                log::info!(
-                    "imported {} blocks from {}",
-                    world.blocks().count(),
-                    path.display()
-                );
-                self.world = world;
-                self.history.clear();
-                self.viewport.frame_world(&self.world);
+    /// Reads the structure file at `path` on a worker thread. Ignored while
+    /// another structure is being read.
+    fn start_nbt_import(&mut self, path: PathBuf) {
+        if self.nbt_import.is_some() {
+            return;
+        }
+        let file_path = path.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(nbt::load(&file_path));
+        });
+        self.nbt_import = Some(PendingNbtImport { path, rx });
+    }
+
+    /// Once the worker has read the structure, replaces the world with it and
+    /// points the camera at it. The undo history belongs to the old world and
+    /// is dropped. On failure the current world is kept.
+    fn poll_nbt_import(&mut self) {
+        let received = self
+            .nbt_import
+            .as_ref()
+            .map(|pending| pending.rx.try_recv());
+        match received {
+            None | Some(Err(mpsc::TryRecvError::Empty)) => {}
+            Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                self.nbt_import = None;
+                log::error!("nbt import thread exited unexpectedly");
             }
-            Err(err) => log::error!("failed to import {}: {err}", path.display()),
+            Some(Ok(result)) => {
+                let path = self.nbt_import.take().expect("pending import").path;
+                match result {
+                    Ok(world) => {
+                        log::info!(
+                            "imported {} blocks from {}",
+                            world.blocks().count(),
+                            path.display()
+                        );
+                        self.world = world;
+                        self.history.clear();
+                        self.viewport.frame_world(&self.world);
+                    }
+                    Err(err) => log::error!("failed to import {}: {err}", path.display()),
+                }
+            }
         }
     }
 
@@ -265,15 +300,19 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_jar_import();
+        self.poll_nbt_import();
         self.poll_model_manifest();
         self.history.set_limit(CONFIG.undo_history_limit());
         self.handle_undo_shortcut(ui);
-        let import_busy = self.jar_import.is_some();
+        let busy = ribbon::Busy {
+            jar: self.jar_import.is_some(),
+            nbt: self.nbt_import.is_some(),
+        };
 
         egui::Panel::top("ribbon").resizable(false).show(ui, |ui| {
-            match ribbon::show(ui, import_busy, self.models.needs_reimport()) {
+            match ribbon::show(ui, busy, self.models.needs_reimport()) {
                 Some(ribbon::Action::SetJar(path)) => self.start_jar_import(path),
-                Some(ribbon::Action::ImportNbt(path)) => self.import_nbt(&path),
+                Some(ribbon::Action::ImportNbt(path)) => self.start_nbt_import(path),
                 None => return,
             }
             ui.ctx().request_repaint();
