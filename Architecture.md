@@ -72,6 +72,7 @@ An `egui` widget whose pixels are produced by a `wgpu` render pass injected thro
   flipping).
 - **Middle double-click**: moves the camera to two blocks out from the face under
   the cursor, looking straight at the centre of that face.
+- **Q**: resets the camera to its starting view. Ignored while a text field has keyboard focus.
 
 ---
 

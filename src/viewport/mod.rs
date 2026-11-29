@@ -85,8 +85,14 @@ impl Viewport {
 
         let hit = placement_hit(placing, &self.camera, &response, rect, aspect, world);
 
-        if e_pressed(ui) {
+        if key_pressed(ui, egui::Key::E) {
             self.facing_mode = !self.facing_mode;
+        }
+
+        // Q: return the camera to the view it starts with.
+        if key_pressed(ui, egui::Key::Q) {
+            self.camera = Camera::default();
+            self.orbit_pivot = None;
         }
 
         if placing
@@ -138,10 +144,10 @@ impl Viewport {
     }
 }
 
-/// Whether E went down this frame. Key repeat is ignored, and so is E while a
-/// text field has keyboard focus, so typing an "e" in the search box does not
-/// toggle facing mode.
-fn e_pressed(ui: &egui::Ui) -> bool {
+/// Whether `key` went down this frame. Key repeat is ignored, and so is any
+/// key while a text field has keyboard focus, so typing in the search box does
+/// not trigger viewport shortcuts.
+fn key_pressed(ui: &egui::Ui, key: egui::Key) -> bool {
     if ui.ctx().egui_wants_keyboard_input() {
         return false;
     }
@@ -150,11 +156,11 @@ fn e_pressed(ui: &egui::Ui) -> bool {
             matches!(
                 event,
                 egui::Event::Key {
-                    key: egui::Key::E,
+                    key: pressed_key,
                     pressed: true,
                     repeat: false,
                     ..
-                }
+                } if *pressed_key == key
             )
         })
     })
