@@ -424,6 +424,12 @@ translation, rotation, and line, cuboid and cylinder placement.
 
 Importing comes from an NBT file
 
+Export can export to the same NBT file
+
+Requirements
+- Importing and then exporting the same file should give an identical result
+- Exporting to Minecraft exports block with state and orientation
+
 ### Phase 5: Re-usable components
 
 In CAD file they are called blocks or re-usable components in a design.
@@ -431,14 +437,12 @@ There are also layers to classify blocks and entities and determine individual b
 
 ### Phase 6: Layers
 
-## 8. Open Issues
+## Open Issues
 
-- Liquids needs to be treated like full blocks
 - Full block should be placed below highlighted face (if there is space) else on top
 - Placeholder block should not cull faces of anything around it
 - Check transparent blocks do not cull faces
 - Going below the ground should make the ground unselectable
-- Q should reset view to origin
 - R will rotate current block on selected face
 - F will cycle though variants of a block
 - T will push the current block forward
