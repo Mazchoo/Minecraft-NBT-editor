@@ -347,16 +347,18 @@ The cursor ray hits the nearest block face, or the ground plane (`y = 0`), treat
 of the cell below. Blocks take priority from either side of the ground: the ground is hit only when
 the ray reaches no block. The hit face is highlighted: `Config::HIGHLIGHT_COLOR` with the Place
 tool, `Config::HIGHLIGHT_FACING_COLOR` with the Extend tool, `Config::HIGHLIGHT_ROTATE_COLOR` with
-the Rotate tool. The Rotate tool ignores the ground.
+the Rotate tool, `Config::HIGHLIGHT_VARIANT_COLOR` with the Variant tool. The Rotate and Variant
+tools ignore the ground.
 
-*   **P** switches to the Place tool, **E** to the Extend tool and **R** to the Rotate tool. The
-    hotbar shows the active tool at its left end. The keys are ignored while a text field has
-    keyboard focus.
+*   **P** switches to the Place tool, **E** to the Extend tool, **R** to the Rotate tool and
+    **V** to the Variant tool. The hotbar shows the active tool at its left end. The keys are
+    ignored while a text field has keyboard focus.
 *   **Click** with Place or Extend places the selected block in the empty cell outside the
     highlighted face: in its current variant (6.5), or with the Extend tool, with `facing` also
     set to the hit face. With Place, a full block clicked onto the ground goes in the cell below
     the ground (`y = -1`) instead; any other block goes on top of it.
 *   **Click** with Rotate turns the highlighted block about the axis through the hit face (6.6).
+*   **Click** with Variant changes the highlighted block to its next variant (6.7).
 *   **Right click** removes the highlighted block.
 
 ### 6.2. Undo
@@ -370,6 +372,7 @@ Each edit is a `Transaction`. `History` applies it, keeps the last `Config::undo
 | `PlaceBlockFacing` | `PlaceBlock` with `facing` set to the hit face | Same as `PlaceBlock` |
 | `RemoveBlock` | Remove the block in a cell | Put it back, if the cell is still empty |
 | `RotateBlock` | Replace a block's state with the turned one (6.6) | Restore the state, if the cell still holds the turned one |
+| `ChangeVariant` | Replace a block's properties with those of another variant (6.7) | Restore the state, if the cell still holds the changed one |
 
 ### 6.3. World Storage
 
@@ -428,6 +431,16 @@ as seen looking at that face. Only the block's properties change:
     three-quarter turn. When none changes the state, nothing happens.
 *   The turned value is not checked against the block's blockstate file.
 
+### 6.7. Variant Cycling
+
+`ModelLibrary::next_variant(name, properties)` gives the state after a placed block's in the
+block's list of states (6.5), wrapping from the last to the first.
+
+*   The block's current state is the first listed state whose properties it all has.
+*   A block that matches no listed state goes to the first.
+*   Properties the listed states do not name are kept.
+*   A block with one state does not change.
+
 ---
 
 ## 7. Implementation Phases
@@ -472,7 +485,6 @@ There are also layers to classify blocks and entities and determine individual b
 ## Open Issues
 
 - Full block should be placed below highlighted face (if there is space) else on top
-- F will cycle though variants of a block
 - T will push the current block forward
 - G will duplicate the current selected block
 - Current selected tool should be shown with symbol

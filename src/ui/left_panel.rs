@@ -7,16 +7,19 @@ pub enum Tool {
     Extend,
     /// Turns the clicked block about the axis through the hit face.
     Rotate,
+    /// Changes the clicked block to its next variant.
+    Variant,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 3] = [Tool::Place, Tool::Extend, Tool::Rotate];
+    pub const ALL: [Tool; 4] = [Tool::Place, Tool::Extend, Tool::Rotate, Tool::Variant];
 
     pub fn name(self) -> &'static str {
         match self {
             Tool::Place => "Place",
             Tool::Extend => "Extend",
             Tool::Rotate => "Rotate",
+            Tool::Variant => "Variant",
         }
     }
 
@@ -26,7 +29,13 @@ impl Tool {
             Tool::Place => "P",
             Tool::Extend => "E",
             Tool::Rotate => "R",
+            Tool::Variant => "V",
         }
+    }
+
+    /// Whether the tool acts on existing blocks only, so ignores the ground.
+    pub fn targets_blocks_only(self) -> bool {
+        matches!(self, Tool::Rotate | Tool::Variant)
     }
 }
 

@@ -4,6 +4,7 @@
 //! one module per kind. [`History`] applies them and keeps the most recent
 //! ones so they can be undone in reverse order.
 
+mod change_variant;
 mod place_block;
 mod place_block_facing;
 mod remove_block;
@@ -11,6 +12,7 @@ mod rotate_block;
 
 use std::collections::VecDeque;
 
+pub use change_variant::ChangeVariant;
 pub use place_block::PlaceBlock;
 pub use place_block_facing::PlaceBlockFacing;
 pub use remove_block::RemoveBlock;

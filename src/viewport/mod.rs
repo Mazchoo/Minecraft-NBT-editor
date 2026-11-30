@@ -13,7 +13,9 @@ use crate::config::Config;
 use crate::models::Block;
 use crate::rendering::{self, Highlight, Scene, SceneMesh};
 use crate::textures::TextureLibrary;
-use crate::transactions::{History, PlaceBlock, PlaceBlockFacing, RemoveBlock, RotateBlock};
+use crate::transactions::{
+    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, RemoveBlock, RotateBlock,
+};
 use crate::ui::left_panel::Tool;
 use crate::world::{BlockState, World};
 
@@ -82,9 +84,10 @@ impl Viewport {
                 .view_face(target.face_centre(), target.face.offset().as_vec3());
         }
 
-        // The Rotate tool acts on blocks only, so it ignores the ground.
+        // The Rotate and Variant tools act on blocks only, so they ignore
+        // the ground.
         let hit = placement_hit(&self.camera, &response, rect, aspect, world)
-            .filter(|hit| tool != Tool::Rotate || world.is_occupied(hit.cell));
+            .filter(|hit| !tool.targets_blocks_only() || world.is_occupied(hit.cell));
 
         // Q: return the camera to the view it starts with.
         if key_pressed(ui, egui::Key::Q) {
@@ -98,6 +101,14 @@ impl Viewport {
             match (tool, selected_state.cloned()) {
                 (Tool::Rotate, _) => {
                     history.execute(world, RotateBlock::new(hit.cell, hit.face));
+                }
+                (Tool::Variant, _) => {
+                    let next = world
+                        .get(hit.cell)
+                        .and_then(|state| models.next_variant(&state.name, &state.properties));
+                    if let Some(properties) = next {
+                        history.execute(world, ChangeVariant::new(hit.cell, properties));
+                    }
                 }
                 (Tool::Place, Some(state)) => {
                     // A full block clicked onto the ground sinks into the
@@ -144,6 +155,7 @@ impl Viewport {
                         Tool::Place => Config::HIGHLIGHT_COLOR,
                         Tool::Extend => Config::HIGHLIGHT_FACING_COLOR,
                         Tool::Rotate => Config::HIGHLIGHT_ROTATE_COLOR,
+                        Tool::Variant => Config::HIGHLIGHT_VARIANT_COLOR,
                     },
                 }),
             },

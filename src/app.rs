@@ -253,9 +253,12 @@ impl App {
         }
     }
 
-    /// P switches to the Place tool, E to the Extend tool and R to the
-    /// Rotate tool.
+    /// P switches to the Place tool, E to the Extend tool, R to the Rotate
+    /// tool and V to the Variant tool.
     fn handle_tool_shortcuts(&mut self, ui: &egui::Ui) {
+        if viewport::key_pressed(ui, egui::Key::V) {
+            self.active_tool = Tool::Variant;
+        }
         if viewport::key_pressed(ui, egui::Key::R) {
             self.active_tool = Tool::Rotate;
         }

@@ -279,6 +279,34 @@ impl ModelLibrary {
         (variants, start)
     }
 
+    /// The properties of the state after the one with `properties` in the
+    /// [`Self::variants`] of block `name`, wrapping. Properties the variants
+    /// do not list are kept. A state that matches no variant goes to the
+    /// first. `None` when the block has no other state.
+    pub fn next_variant(
+        &self,
+        name: &str,
+        properties: &BTreeMap<String, String>,
+    ) -> Option<BTreeMap<String, String>> {
+        let (variants, _) = self.variants(&asset_stem(name));
+        let matches = |variant: &BTreeMap<String, String>| {
+            variant
+                .iter()
+                .all(|(name, value)| properties.get(name) == Some(value))
+        };
+        let next = match variants.iter().position(matches) {
+            Some(current) => (current + 1) % variants.len(),
+            None => 0,
+        };
+        let mut out = properties.clone();
+        out.extend(
+            variants[next]
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone())),
+        );
+        (out != *properties).then_some(out)
+    }
+
     pub fn len(&self) -> usize {
         self.models.len()
     }
@@ -1015,6 +1043,43 @@ mod tests {
         let (variants, start) = library.variants("pair");
         assert_eq!(variants, [props("on", "false"), props("on", "true")]);
         assert_eq!(start, 0);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn next_variant_cycles_and_keeps_unlisted_properties() {
+        let dir = temp_dir("model-library-next-variant");
+        write_model_cache(&dir);
+        write_definitions(&dir);
+        let library = ModelLibrary::from_cache_dir(&dir);
+
+        assert_eq!(
+            library.next_variant("minecraft:pebble", &props("axis", "x")),
+            Some(props("axis", "y"))
+        );
+        // The last variant wraps to the first.
+        assert_eq!(
+            library.next_variant("minecraft:pebble", &props("axis", "y")),
+            Some(props("axis", "x"))
+        );
+        // A state matching no variant goes to the first.
+        assert_eq!(
+            library.next_variant("minecraft:pebble", &BTreeMap::new()),
+            Some(props("axis", "x"))
+        );
+        let mut waterlogged = props("axis", "x");
+        waterlogged.insert("waterlogged".to_owned(), "true".to_owned());
+        let mut expected = props("axis", "y");
+        expected.insert("waterlogged".to_owned(), "true".to_owned());
+        assert_eq!(
+            library.next_variant("minecraft:pebble", &waterlogged),
+            Some(expected)
+        );
+        // A block with a single state has no next one.
+        assert_eq!(
+            library.next_variant("minecraft:unknown", &BTreeMap::new()),
+            None
+        );
         fs::remove_dir_all(dir).ok();
     }
 
