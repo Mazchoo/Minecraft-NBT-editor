@@ -2,44 +2,26 @@ use eframe::egui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
-    Select,
     Place,
-    Delete,
-    Cuboid,
-    Line,
-    Cylinder,
+    /// Places like [`Tool::Place`], with `facing` set to the hit face.
+    Extend,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 6] = [
-        Tool::Select,
-        Tool::Place,
-        Tool::Delete,
-        Tool::Cuboid,
-        Tool::Line,
-        Tool::Cylinder,
-    ];
+    pub const ALL: [Tool; 2] = [Tool::Place, Tool::Extend];
 
     pub fn name(self) -> &'static str {
         match self {
-            Tool::Select => "Select",
             Tool::Place => "Place",
-            Tool::Delete => "Delete",
-            Tool::Cuboid => "Cuboid",
-            Tool::Line => "Line",
-            Tool::Cylinder => "Cylinder",
+            Tool::Extend => "Extend",
         }
     }
 
     /// Short glyph shown on the square tool button.
     fn glyph(self) -> &'static str {
         match self {
-            Tool::Select => "S",
             Tool::Place => "P",
-            Tool::Delete => "D",
-            Tool::Cuboid => "C",
-            Tool::Line => "L",
-            Tool::Cylinder => "O",
+            Tool::Extend => "E",
         }
     }
 }

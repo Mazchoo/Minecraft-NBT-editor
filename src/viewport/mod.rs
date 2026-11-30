@@ -13,6 +13,7 @@ use crate::config::Config;
 use crate::rendering::{self, Highlight, Scene, SceneMesh};
 use crate::textures::TextureLibrary;
 use crate::transactions::{History, PlaceBlock, PlaceBlockFacing, RemoveBlock};
+use crate::ui::left_panel::Tool;
 use crate::world::{BlockState, World};
 
 use raycast::FaceHit;
@@ -21,9 +22,6 @@ pub struct Viewport {
     camera: Camera,
     /// World pivot captured when a middle-mouse orbit drag starts.
     orbit_pivot: Option<Vec3>,
-    /// Toggled by E. While on, a click places the block with its bottom
-    /// facing the highlighted face.
-    facing_mode: bool,
     /// Block meshes of the world being shown.
     scene_mesh: SceneMesh,
 }
@@ -33,7 +31,6 @@ impl Viewport {
         Self {
             camera: Camera::default(),
             orbit_pivot: None,
-            facing_mode: false,
             scene_mesh: SceneMesh::new(),
         }
     }
@@ -52,7 +49,7 @@ impl Viewport {
         ui: &mut egui::Ui,
         world: &mut World,
         history: &mut History,
-        placing: bool,
+        tool: Tool,
         selected_state: Option<&BlockState>,
         models: &ModelLibrary,
         textures: &TextureLibrary,
@@ -84,11 +81,8 @@ impl Viewport {
                 .view_face(target.face_centre(), target.face.offset().as_vec3());
         }
 
-        let hit = placement_hit(placing, &self.camera, &response, rect, aspect, world);
-
-        if key_pressed(ui, egui::Key::E) {
-            self.facing_mode = !self.facing_mode;
-        }
+        let facing = tool == Tool::Extend;
+        let hit = placement_hit(&self.camera, &response, rect, aspect, world);
 
         // Q: return the camera to the view it starts with.
         if key_pressed(ui, egui::Key::Q) {
@@ -96,14 +90,13 @@ impl Viewport {
             self.orbit_pivot = None;
         }
 
-        if placing
-            && response.clicked()
+        if response.clicked()
             && let Some(hit) = hit
             && let Some(state) = selected_state
         {
             let cell = hit.placement_cell();
             let state = state.clone();
-            if self.facing_mode {
+            if facing {
                 history.execute(world, PlaceBlockFacing::new(cell, state, hit.face));
             } else {
                 history.execute(world, PlaceBlock::new(cell, state));
@@ -132,7 +125,7 @@ impl Viewport {
                 highlight: hit.map(|hit| Highlight {
                     cell: hit.cell,
                     face: hit.face,
-                    color: if self.facing_mode {
+                    color: if facing {
                         Config::HIGHLIGHT_FACING_COLOR
                     } else {
                         Config::HIGHLIGHT_COLOR
@@ -146,7 +139,7 @@ impl Viewport {
 /// Whether `key` went down this frame. Key repeat is ignored, and so is any
 /// key while a text field has keyboard focus, so typing in the search box does
 /// not trigger viewport shortcuts.
-fn key_pressed(ui: &egui::Ui, key: egui::Key) -> bool {
+pub fn key_pressed(ui: &egui::Ui, key: egui::Key) -> bool {
     if ui.ctx().egui_wants_keyboard_input() {
         return false;
     }
@@ -166,16 +159,12 @@ fn key_pressed(ui: &egui::Ui, key: egui::Key) -> bool {
 }
 
 fn placement_hit(
-    placing: bool,
     camera: &Camera,
     response: &egui::Response,
     rect: egui::Rect,
     aspect: f32,
     world: &World,
 ) -> Option<FaceHit> {
-    if !placing {
-        return None;
-    }
     let pos = if response.clicked() || response.secondary_clicked() {
         response.interact_pointer_pos()
     } else {

@@ -345,13 +345,13 @@ buffers of its own; every cell emits the faces its six neighbours leave uncovere
 
 The cursor ray hits the nearest block face, or the ground plane (`y = 0`), treated as the `Up` face
 of the cell below. Blocks take priority from either side of the ground: the ground is hit only when
-the ray reaches no block. The hit face is highlighted (`Config::HIGHLIGHT_COLOR`) while the Place
-tool is active.
+the ray reaches no block. The hit face is highlighted: `Config::HIGHLIGHT_COLOR` with the Place
+tool, `Config::HIGHLIGHT_FACING_COLOR` with the Extend tool. These are the only two tools.
 
-*   **E** toggles facing mode. While it is on, the highlight uses `Config::HIGHLIGHT_FACING_COLOR`.
-    E is ignored while a text field has keyboard focus.
+*   **P** switches to the Place tool and **E** to the Extend tool. The hotbar shows the active
+    tool at its left end. Both keys are ignored while a text field has keyboard focus.
 *   **Click** places the selected block in the empty cell outside the highlighted face: in its
-    current variant (6.5), or with facing mode on, with `facing` also set to the hit face.
+    current variant (6.5), or with the Extend tool, with `facing` also set to the hit face.
 *   **Right click** removes the highlighted block.
 
 ### 6.2. Undo

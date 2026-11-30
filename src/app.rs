@@ -16,7 +16,7 @@ use crate::transactions::History;
 use crate::ui::left_panel::{self, Tool};
 use crate::ui::ribbon;
 use crate::ui::right_panel;
-use crate::viewport::Viewport;
+use crate::viewport::{self, Viewport};
 use crate::world::{BlockState, World};
 
 struct PendingJarImport {
@@ -252,6 +252,16 @@ impl App {
             self.history.undo(&mut self.world);
         }
     }
+
+    /// P switches to the Place tool and E to the Extend tool.
+    fn handle_tool_shortcuts(&mut self, ui: &egui::Ui) {
+        if viewport::key_pressed(ui, egui::Key::P) {
+            self.active_tool = Tool::Place;
+        }
+        if viewport::key_pressed(ui, egui::Key::E) {
+            self.active_tool = Tool::Extend;
+        }
+    }
 }
 
 /// How a variant is shown in the hotbar: `axis=x, half=top`.
@@ -304,6 +314,7 @@ impl eframe::App for App {
         self.poll_model_manifest();
         self.history.set_limit(CONFIG.undo_history_limit());
         self.handle_undo_shortcut(ui);
+        self.handle_tool_shortcuts(ui);
         let busy = ribbon::Busy {
             jar: self.jar_import.is_some(),
             nbt: self.nbt_import.is_some(),
@@ -384,7 +395,7 @@ impl eframe::App for App {
                     ui,
                     &mut self.world,
                     &mut self.history,
-                    self.active_tool == Tool::Place,
+                    self.active_tool,
                     selected_state.as_ref(),
                     &self.models,
                     &self.textures,
