@@ -10,6 +10,7 @@ use key_events::{cursor_ndc, handle_input};
 
 use crate::block_models::ModelLibrary;
 use crate::config::Config;
+use crate::models::Block;
 use crate::rendering::{self, Highlight, Scene, SceneMesh};
 use crate::textures::TextureLibrary;
 use crate::transactions::{History, PlaceBlock, PlaceBlockFacing, RemoveBlock, RotateBlock};
@@ -94,15 +95,23 @@ impl Viewport {
         if response.clicked()
             && let Some(hit) = hit
         {
-            let cell = hit.placement_cell();
             match (tool, selected_state.cloned()) {
                 (Tool::Rotate, _) => {
                     history.execute(world, RotateBlock::new(hit.cell, hit.face));
                 }
                 (Tool::Place, Some(state)) => {
+                    // A full block clicked onto the ground sinks into the
+                    // virtual cell below it, level with the ground.
+                    let on_ground = !world.is_occupied(hit.cell);
+                    let cell = if on_ground && is_full_block(&state, models) {
+                        hit.cell
+                    } else {
+                        hit.placement_cell()
+                    };
                     history.execute(world, PlaceBlock::new(cell, state));
                 }
                 (Tool::Extend, Some(state)) => {
+                    let cell = hit.placement_cell();
                     history.execute(world, PlaceBlockFacing::new(cell, state, hit.face));
                 }
                 (Tool::Place | Tool::Extend, None) => {}
@@ -162,6 +171,15 @@ pub fn key_pressed(ui: &egui::Ui, key: egui::Key) -> bool {
             )
         })
     })
+}
+
+/// Whether `state` fills its whole cell.
+fn is_full_block(state: &BlockState, models: &ModelLibrary) -> bool {
+    Block::from_resolved(
+        state.name.as_str(),
+        &models.resolve(&state.name, &state.properties),
+    )
+    .is_full_block()
 }
 
 fn placement_hit(

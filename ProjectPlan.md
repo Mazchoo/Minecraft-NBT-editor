@@ -354,7 +354,8 @@ the Rotate tool. The Rotate tool ignores the ground.
     keyboard focus.
 *   **Click** with Place or Extend places the selected block in the empty cell outside the
     highlighted face: in its current variant (6.5), or with the Extend tool, with `facing` also
-    set to the hit face.
+    set to the hit face. With Place, a full block clicked onto the ground goes in the cell below
+    the ground (`y = -1`) instead; any other block goes on top of it.
 *   **Click** with Rotate turns the highlighted block about the axis through the hit face (6.6).
 *   **Right click** removes the highlighted block.
 

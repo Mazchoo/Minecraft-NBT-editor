@@ -489,6 +489,31 @@ impl Block {
         self.opaque
     }
 
+    /// Whether the block fills its whole cell: one of its models spans all
+    /// six sides, however the block is turned.
+    pub fn is_full_block(&self) -> bool {
+        match self.block_type {
+            BlockType::Basic(_) => true,
+            BlockType::Elements => self.parts.iter().any(|part| {
+                Face::ALL.into_iter().all(|face| {
+                    part.elements
+                        .iter()
+                        .any(|element| element_covers_face(element, face))
+                })
+            }),
+            BlockType::Sign(_)
+            | BlockType::Banner(_)
+            | BlockType::Chest(_)
+            | BlockType::Head(_)
+            | BlockType::Bed
+            | BlockType::Conduit
+            | BlockType::EndPortal(_)
+            | BlockType::Liquid
+            | BlockType::BlockEntity
+            | BlockType::Invisible => false,
+        }
+    }
+
     /// Sides of the cell this block hides completely, as [`Face::bit`] flags in
     /// world directions: the side is spanned by a full 16x16 face whose texture
     /// has no transparent pixels. `has_alpha` reports transparency per texture key.

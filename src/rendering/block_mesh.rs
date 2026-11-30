@@ -513,6 +513,7 @@ mod tests {
         let block = resolve_block(&library, "minecraft:quartz_pillar", properties);
         assert_eq!(block.occlusion_mask(|_| false), 0b11_1111);
         assert_eq!(block.occlusion_mask(|_| true), 0);
+        assert!(block.is_full_block());
         let mut mesh = BlockMesh::default();
         mesh.place(&block, IVec3::ZERO, |_| 0, Face::East.bit());
         assert_eq!(mesh.vertices.len(), 20);
@@ -535,6 +536,9 @@ mod tests {
         assert_eq!(cross.occlusion_mask(|_| false), 0);
         let chest = resolve_block(&library, "minecraft:chest", BTreeMap::new());
         assert_eq!(chest.occlusion_mask(|_| false), 0);
+        assert!(stone.is_full_block());
+        assert!(!cross.is_full_block());
+        assert!(!chest.is_full_block());
         fs::remove_dir_all(dir).ok();
     }
 
