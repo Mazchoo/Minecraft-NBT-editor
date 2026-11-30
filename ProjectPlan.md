@@ -442,7 +442,6 @@ There are also layers to classify blocks and entities and determine individual b
 ## Open Issues
 
 - Full block should be placed below highlighted face (if there is space) else on top
-- Placeholder block should not cull faces of anything around it
 - Check transparent blocks do not cull faces
 - Going below the ground should make the ground unselectable
 - R will rotate current block on selected face
