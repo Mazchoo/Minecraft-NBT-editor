@@ -28,26 +28,20 @@ impl BlockMesh {
     ///
     /// `tile_of` maps a `TextureLibrary` key to a texture tile. Unknown
     /// keys (including the empty missing-texture key) should return 0.
-    #[cfg(test)]
-    pub fn place(&mut self, block: &Block, origin: IVec3, tile_of: impl Fn(&str) -> u32) {
-        self.place_culled(block, origin, tile_of, |_| true);
-    }
-
-    /// Like [`Self::place`], but skips every face `visible` rejects.
     ///
-    /// `visible` receives the side of the cell a face lies on or is culled
-    /// against, in world directions, or `None` for a face strictly inside the
-    /// cell. `Visibility::face_visible` answers it for a whole structure.
-    pub fn place_culled(
+    /// `hidden` holds the [`Face::bit`] of every side of the cell, in world
+    /// directions, that the neighbour there covers. Faces lying on or culled
+    /// against those sides are skipped.
+    pub fn place(
         &mut self,
         block: &Block,
         origin: IVec3,
         tile_of: impl Fn(&str) -> u32,
-        visible: impl Fn(Option<Face>) -> bool,
+        hidden: u8,
     ) {
         match block.block_type() {
             BlockType::Invisible => {}
-            BlockType::Basic(_) => emit_basic(self, block, origin, tile_of, visible),
+            BlockType::Basic(_) => emit_basic(self, block, origin, tile_of, hidden),
             BlockType::Elements
             | BlockType::Sign(_)
             | BlockType::Banner(_)
@@ -58,7 +52,7 @@ impl BlockMesh {
             | BlockType::EndPortal(_)
             | BlockType::Liquid
             | BlockType::BlockEntity => {
-                emit_parts(self, block, origin, tile_of, visible);
+                emit_parts(self, block, origin, tile_of, hidden);
             }
         }
     }
@@ -69,14 +63,14 @@ fn emit_basic(
     block: &Block,
     origin: IVec3,
     tile_of: impl Fn(&str) -> u32,
-    visible: impl Fn(Option<Face>) -> bool,
+    hidden: u8,
 ) {
     let origin = origin.as_vec3();
     let Some(part) = block.parts().first() else {
         return;
     };
     for (face, corners) in FACE_CORNERS {
-        if !visible(Some(face)) {
+        if hidden & face.bit() != 0 {
             continue;
         }
         let texture = face_texture(part.elements(), face);
@@ -93,7 +87,7 @@ fn emit_parts(
     block: &Block,
     origin: IVec3,
     tile_of: impl Fn(&str) -> u32,
-    visible: impl Fn(Option<Face>) -> bool,
+    hidden: u8,
 ) {
     let origin = origin.as_vec3();
     for part in block.parts() {
@@ -106,7 +100,7 @@ fn emit_parts(
                 part.uvlock(),
                 block,
                 &tile_of,
-                &visible,
+                hidden,
             );
         }
     }
@@ -121,7 +115,7 @@ fn emit_element(
     uvlock: bool,
     block: &Block,
     tile_of: &impl Fn(&str) -> u32,
-    visible: &impl Fn(Option<Face>) -> bool,
+    hidden: u8,
 ) {
     for (face, unit_corners) in FACE_CORNERS {
         let Some(face_data) = element.faces()[face.index()].as_ref() else {
@@ -136,7 +130,7 @@ fn emit_element(
             .cullface()
             .or_else(|| element_covers_face(element, face).then_some(face))
             .map(|dir| dir.after_geometry_rotation(state));
-        if !visible(toward) {
+        if toward.is_some_and(|side| hidden & side.bit() != 0) {
             continue;
         }
         let shade = if element.shade() { face.shade() } else { 1.0 };
@@ -272,7 +266,7 @@ mod tests {
 
     fn place_once(block: &Block, origin: IVec3) -> BlockMesh {
         let mut mesh = BlockMesh::default();
-        mesh.place(block, origin, |_| 0);
+        mesh.place(block, origin, |_| 0, 0);
         mesh
     }
 
@@ -452,8 +446,8 @@ mod tests {
         let (dir, library) = library();
         let block = resolve_block(&library, "minecraft:stone", BTreeMap::new());
         let mut mesh = BlockMesh::default();
-        mesh.place(&block, IVec3::ZERO, |_| 0);
-        mesh.place(&block, IVec3::new(1, 0, 0), |_| 0);
+        mesh.place(&block, IVec3::ZERO, |_| 0, 0);
+        mesh.place(&block, IVec3::new(1, 0, 0), |_| 0, 0);
         assert_eq!(mesh.vertices.len(), 48);
         assert_eq!(mesh.indices.len(), 72);
         assert_eq!(
@@ -474,11 +468,11 @@ mod tests {
     }
 
     #[test]
-    fn place_culled_skips_rejected_faces() {
+    fn place_skips_hidden_sides() {
         let (dir, library) = library();
         let block = resolve_block(&library, "minecraft:stone", BTreeMap::new());
         let mut mesh = BlockMesh::default();
-        mesh.place_culled(&block, IVec3::ZERO, |_| 0, |face| face != Some(Face::Up));
+        mesh.place(&block, IVec3::ZERO, |_| 0, Face::Up.bit());
         assert_eq!(mesh.vertices.len(), 20);
         assert_eq!(mesh.indices.len(), 30);
         assert!(
@@ -499,7 +493,7 @@ mod tests {
         assert_eq!(block.occlusion_mask(|_| false), 0b11_1111);
         assert_eq!(block.occlusion_mask(|_| true), 0);
         let mut mesh = BlockMesh::default();
-        mesh.place_culled(&block, IVec3::ZERO, |_| 0, |face| face != Some(Face::East));
+        mesh.place(&block, IVec3::ZERO, |_| 0, Face::East.bit());
         assert_eq!(mesh.vertices.len(), 20);
         assert!(
             mesh.vertices

@@ -11,7 +11,6 @@ use crate::world::{Changes, World};
 
 use super::block_mesh::BlockMesh;
 use super::blocks::{TexturePages, pack_pages};
-use super::visibility::Visibility;
 
 /// One step that brings the meshes on the GPU up to date with the world.
 pub struct MeshUpdate {
@@ -45,9 +44,9 @@ impl MeshUpdates {
 /// Keeps the block meshes in step with a [`World`].
 ///
 /// Cells are grouped into cubic chunks of `Config::MESH_CHUNK_SIZE`, each
-/// with a mesh of its own. A changed cell rebuilds its chunk, plus any chunk
-/// holding a face the change hides or reveals; everything else stays as it
-/// is on the GPU.
+/// with a mesh of its own. A changed cell rebuilds its chunk, plus the chunk
+/// of each cell sharing a side with it; everything else stays as it is on
+/// the GPU.
 pub struct SceneMesh {
     /// Per palette index seen so far, the drawable block and the sides of its
     /// cell it hides completely.
@@ -57,7 +56,6 @@ pub struct SceneMesh {
     tiles: BTreeMap<String, u32>,
     /// Whether `tiles` gained a key since the texture pages were last packed.
     tiles_changed: bool,
-    visibility: Visibility,
     updates: MeshUpdates,
 }
 
@@ -67,7 +65,6 @@ impl SceneMesh {
             blocks: Vec::new(),
             tiles: BTreeMap::from([(String::new(), 0)]),
             tiles_changed: false,
-            visibility: Visibility::default(),
             updates: MeshUpdates::default(),
         }
     }
@@ -85,11 +82,14 @@ impl SceneMesh {
             Changes::Cells(cells) => {
                 let mut stale = HashSet::new();
                 for cell in cells {
-                    self.apply(cell, world, models, textures, &mut stale);
+                    if let Some(index) = world.state_index(cell) {
+                        self.resolve(index, world, models, textures);
+                    }
+                    mark_around(&mut stale, cell);
                 }
                 let chunks = stale
                     .into_iter()
-                    .map(|chunk| (chunk, self.mesh(chunk_cells(world, chunk))))
+                    .map(|chunk| (chunk, self.mesh(world, chunk_cells(world, chunk))))
                     .collect();
                 (false, chunks)
             }
@@ -101,28 +101,6 @@ impl SceneMesh {
             chunks,
             textures,
         });
-    }
-
-    /// Brings the culling state up to date with `cell` and adds every chunk
-    /// whose mesh that alters to `stale`.
-    fn apply(
-        &mut self,
-        cell: IVec3,
-        world: &World,
-        models: &ModelLibrary,
-        textures: &TextureLibrary,
-        stale: &mut HashSet<IVec3>,
-    ) {
-        let occlusion = world
-            .state_index(cell)
-            .map_or(0, |index| self.resolve(index, world, models, textures));
-        stale.insert(chunk_of(cell));
-        let occlusion_changed = self
-            .visibility
-            .set_mask(cell, occlusion, &mut |exposed| mark_around(stale, exposed));
-        if occlusion_changed {
-            mark_around(stale, cell);
-        }
     }
 
     /// Starts over from the whole of `world`. Returns the mesh of every chunk
@@ -138,39 +116,36 @@ impl SceneMesh {
         self.tiles_changed = true;
 
         let mut chunks: HashMap<IVec3, Vec<(IVec3, u32)>> = HashMap::new();
-        let mut occluders = Vec::new();
         for (cell, index) in world.blocks() {
-            let occlusion = self.resolve(index, world, models, textures);
-            occluders.push((cell, occlusion));
+            self.resolve(index, world, models, textures);
             chunks
                 .entry(chunk_of(cell))
                 .or_default()
                 .push((cell, index));
         }
-        self.visibility = Visibility::compute(occluders);
 
         chunks
             .into_iter()
-            .map(|(chunk, cells)| (chunk, self.mesh(cells)))
+            .map(|(chunk, cells)| (chunk, self.mesh(world, cells)))
             .filter(|(_, mesh)| !mesh.indices.is_empty())
             .collect()
     }
 
-    /// The occlusion mask of palette entry `index`, resolving the entry into
-    /// a drawable block the first time it is asked for.
+    /// Resolves palette entry `index` into a drawable block the first time it
+    /// is asked for.
     fn resolve(
         &mut self,
         index: u32,
         world: &World,
         models: &ModelLibrary,
         textures: &TextureLibrary,
-    ) -> u8 {
+    ) {
         let slot = index as usize;
         if self.blocks.len() <= slot {
             self.blocks.resize_with(slot + 1, || None);
         }
-        if let Some((_, occlusion)) = &self.blocks[slot] {
-            return *occlusion;
+        if self.blocks[slot].is_some() {
+            return;
         }
         let state = &world.palette()[slot];
         let block = Block::from_resolved(
@@ -190,25 +165,38 @@ impl SceneMesh {
                 .is_some_and(|texture| texture.has_alpha())
         });
         self.blocks[slot] = Some((block, occlusion));
-        occlusion
     }
 
-    /// Mesh of `cells`, each with its palette index. Only faces that can be
-    /// seen from outside the structure are emitted (see [`Visibility`]).
-    fn mesh(&self, cells: impl IntoIterator<Item = (IVec3, u32)>) -> BlockMesh {
+    /// Mesh of `cells`, each with its palette index. Faces covered by the
+    /// neighbouring cell are left out.
+    fn mesh(&self, world: &World, cells: impl IntoIterator<Item = (IVec3, u32)>) -> BlockMesh {
         let mut mesh = BlockMesh::default();
         for (cell, index) in cells {
             let Some((block, _)) = self.blocks.get(index as usize).and_then(Option::as_ref) else {
                 continue;
             };
-            mesh.place_culled(
+            mesh.place(
                 block,
                 cell,
                 |key| self.tiles.get(key).copied().unwrap_or(0),
-                |face| self.visibility.face_visible(cell, face),
+                self.hidden_sides(world, cell),
             );
         }
         mesh
+    }
+
+    /// The sides of `cell`, as [`Face::bit`]s, that the neighbour there
+    /// covers completely.
+    fn hidden_sides(&self, world: &World, cell: IVec3) -> u8 {
+        Face::ALL
+            .into_iter()
+            .filter(|face| {
+                world
+                    .state_index(cell + face.offset())
+                    .and_then(|index| self.blocks.get(index as usize)?.as_ref())
+                    .is_some_and(|(_, occlusion)| occlusion & face.opposite().bit() != 0)
+            })
+            .fold(0, |hidden, face| hidden | face.bit())
     }
 
     /// Pixels of every tile in `tiles`, packed into pages.
@@ -229,7 +217,7 @@ fn chunk_of(cell: IVec3) -> IVec3 {
 }
 
 /// Adds the chunk of `cell` and of each cell sharing a side with it: the
-/// cells whose faces depend on what `cell` hides and whether it is exposed.
+/// cells whose faces depend on what `cell` hides.
 fn mark_around(stale: &mut HashSet<IVec3>, cell: IVec3) {
     stale.insert(chunk_of(cell));
     for face in Face::ALL {
@@ -463,16 +451,17 @@ mod tests {
             drawn(&scene, &mut chunks);
             assert_eq!(quads(&chunks), fresh_quads(&world, &models, &textures));
         }
-        // Sealed: only the 5x5 outer faces of the six sides are left.
-        assert_eq!(quads(&chunks), 6 * 25);
+        // The 5x5 outer and 3x3 inner faces of the six sides are left.
+        assert_eq!(quads(&chunks), 6 * (25 + 9));
         world.remove(lid);
         scene.update(&mut world, &models, &textures);
         drawn(&scene, &mut chunks);
         assert_eq!(quads(&chunks), fresh_quads(&world, &models, &textures));
-        assert!(quads(&chunks) > 6 * 25);
+        // The lid's two faces go; the four sides of its hole appear.
+        assert_eq!(quads(&chunks), 6 * (25 + 9) + 2);
         world.place(lid, &stone());
         scene.update(&mut world, &models, &textures);
         drawn(&scene, &mut chunks);
-        assert_eq!(quads(&chunks), 6 * 25);
+        assert_eq!(quads(&chunks), 6 * (25 + 9));
     }
 }

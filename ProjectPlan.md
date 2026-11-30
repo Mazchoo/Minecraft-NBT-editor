@@ -171,9 +171,8 @@ again.
 | `models/entity_model.rs` | `ModelBox`, `Placement`: vanilla entity-model boxes placed in block space; entity atlas tiles |
 | `custom_block_keys.rs` | `CustomBlockKey`: every block key with behaviour its model does not describe |
 | `rendering/block_mesh.rs` | `BlockVertex`, face emission |
-| `rendering/scene_mesh.rs` | Per-chunk meshes kept in step with the world |
+| `rendering/scene_mesh.rs` | Per-chunk meshes kept in step with the world, neighbour culling |
 | `rendering/blocks.rs` | Texture array, per-chunk GPU buffers, block pipeline |
-| `rendering/visibility.rs` | Neighbour and cavity culling |
 | `rendering/grid.rs`, `grid_mesh.rs` | Reference grid and world axes |
 | `rendering/highlight.rs` | Placement-target face overlay |
 
@@ -320,22 +319,18 @@ part, unrotated, from the `bell_top`, `bell_side` and `bell_bottom` textures.
 
 Each palette entry in use is resolved once into a `Block` and its texture keys are assigned tiles.
 Cells are grouped into chunks of `Config::MESH_CHUNK_SIZE` blocks a side, each with a mesh and GPU
-buffers of its own; every cell emits its faces through the culling tests.
+buffers of its own; every cell emits the faces its six neighbours leave uncovered.
 
-*   Placing or removing a block rebuilds its chunk, and any chunk holding a face the change hides
-    or reveals. Other chunks are left as they are.
+*   Placing or removing a block rebuilds its chunk, and the chunk of each of its six neighbours.
+    Other chunks are left as they are.
 *   The texture pages are uploaded again only when a texture is used for the first time.
 *   Importing a structure or reloading the model cache rebuilds every chunk.
 
 ### 5.10. Face Culling
 
-*   **Neighbour.** A face with a `cullface`, or one spanning a whole side of its cell, is skipped
-    when the neighbour on that side fully covers the shared face with an opaque texture.
-*   **Cavity.** Open space is flood-filled from outside the structure's bounding box. Faces facing
-    only unreached space, and geometry inside it, are skipped. Limited to
-    `Config::MAX_CAVITY_FLOOD_CELLS`; larger structures use neighbour culling only. A single-block
-    change updates the fill around that block; the whole volume is filled again only when the
-    change may have sealed a cavity or lies outside the filled volume.
+*   A face with a `cullface`, or one spanning a whole side of its cell, is skipped when the
+    neighbour on that side fully covers the shared face with an opaque texture. Nothing else is
+    culled.
 *   `Block::occlusion_mask` gives the sides a block fully hides. `Invisible`, `BlockEntity`, `Sign`,
     `Banner`, `Chest`, `Head`, `Bed`, `Conduit` and `EndPortal` hide nothing. `Liquid` hides the
     sides whose texture is opaque.
@@ -427,7 +422,12 @@ translation, rotation, and line, cuboid and cylinder placement.
 
 ### Phase 4: Import and Export
 
-### Phase 5: Re-usable templates
+Importing comes from an NBT file
+
+### Phase 5: Re-usable components
+
+In CAD file they are called blocks or re-usable components in a design.
+There are also layers to classify blocks and entities and determine individual behavior.
 
 ### Phase 6: Layers
 

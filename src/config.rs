@@ -24,17 +24,6 @@ impl Config {
     /// Max textures = TEXTURE_PAGE_TILES² × 256 (the device's texture array layer limit).
     pub const TEXTURE_PAGE_TILES: u32 = 16;
 
-    /// Largest structure bounding volume, in cells, searched for enclosed
-    /// cavities when culling hidden faces (one byte per cell). Larger
-    /// structures still cull faces between touching blocks.
-    pub const MAX_CAVITY_FLOOD_CELLS: i64 = 1 << 25;
-
-    /// Empty cells kept on every side of a structure's bounding box in the
-    /// volume searched for cavities, when the limit above leaves room.
-    /// Building outward stays inside the searched volume for this many
-    /// blocks before the volume is enlarged.
-    pub const CAVITY_GRID_MARGIN: i32 = 16;
-
     /// Width, height and depth, in blocks, of one mesh chunk. Changing a
     /// block rebuilds only the chunks it can affect.
     pub const MESH_CHUNK_SIZE: i32 = 16;

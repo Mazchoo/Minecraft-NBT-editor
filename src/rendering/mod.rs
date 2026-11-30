@@ -9,7 +9,6 @@ mod grid;
 mod grid_mesh;
 mod highlight;
 mod scene_mesh;
-mod visibility;
 
 use eframe::egui;
 use eframe::egui_wgpu::Callback;

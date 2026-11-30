@@ -102,10 +102,9 @@ src/
     raycast.rs           # cursor ray to block face picking
   rendering/             # the only module that touches wgpu
     mod.rs               # public surface: init, SceneMesh, paint(Scene)
-    scene_mesh.rs        # world changes -> per-chunk meshes
+    scene_mesh.rs        # world changes -> per-chunk meshes, neighbour face culling
     blocks.rs            # block pipeline, texture array, per-chunk GPU buffers
     block_mesh.rs        # per-block face emission (vertices, UVs, shading)
-    visibility.rs        # face culling: occluding neighbours + sealed cavities
     grid.rs              # grid pipeline
     grid_mesh.rs         # grid and axis line vertices
     highlight.rs         # placement-target face overlay pipeline
@@ -138,7 +137,6 @@ graph TD
     VP --> Render["rendering/mod.rs"]
     Render --> Grid["rendering/grid.rs"]
     Render --> Blocks["rendering/blocks.rs"]
-    Blocks --> Vis["rendering/visibility.rs"]
     Grid --> Shader["shaders/grid.wgsl"]
 ```
 
