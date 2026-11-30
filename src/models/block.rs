@@ -519,6 +519,13 @@ impl Block {
         mask
     }
 
+    /// Sides of the cell on which this block hides the shared face of a
+    /// neighbour of the same block, as [`Face::bit`] flags in world
+    /// directions: every side a full 16x16 face spans, whatever its texture.
+    pub fn same_block_occlusion_mask(&self) -> u8 {
+        self.occlusion_mask(|_| false)
+    }
+
     /// Distinct texture keys referenced by this block's faces (and particle, if any).
     pub fn texture_keys(&self) -> Vec<String> {
         let mut keys = BTreeMap::new();

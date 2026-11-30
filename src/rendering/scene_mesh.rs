@@ -49,14 +49,23 @@ impl MeshUpdates {
 /// the GPU.
 pub struct SceneMesh {
     /// Per palette index seen so far, the drawable block and the sides of its
-    /// cell it hides completely.
-    blocks: Vec<Option<(Block, u8)>>,
+    /// cell it hides.
+    blocks: Vec<Option<(Block, Occlusion)>>,
     /// Texture tile of every texture key a resolved block draws. Tile 0 is
     /// the missing texture, under the empty key.
     tiles: BTreeMap<String, u32>,
     /// Whether `tiles` gained a key since the texture pages were last packed.
     tiles_changed: bool,
     updates: MeshUpdates,
+}
+
+/// The sides of its cell a block hides, as [`Face::bit`]s.
+#[derive(Clone, Copy)]
+struct Occlusion {
+    /// Hidden from every neighbour.
+    any: u8,
+    /// Hidden from a neighbour of the same block.
+    same_block: u8,
 }
 
 impl SceneMesh {
@@ -159,11 +168,10 @@ impl SceneMesh {
                 self.tiles_changed = true;
             }
         }
-        let occlusion = block.occlusion_mask(|key| {
-            textures
-                .get_record(key)
-                .is_some_and(|texture| texture.has_alpha())
-        });
+        let occlusion = Occlusion {
+            any: block.occlusion_mask(|key| textures.has_alpha(key)),
+            same_block: block.same_block_occlusion_mask(),
+        };
         self.blocks[slot] = Some((block, occlusion));
     }
 
@@ -179,22 +187,29 @@ impl SceneMesh {
                 block,
                 cell,
                 |key| self.tiles.get(key).copied().unwrap_or(0),
-                self.hidden_sides(world, cell),
+                self.hidden_sides(world, cell, block),
             );
         }
         mesh
     }
 
-    /// The sides of `cell`, as [`Face::bit`]s, that the neighbour there
-    /// covers completely.
-    fn hidden_sides(&self, world: &World, cell: IVec3) -> u8 {
+    /// The sides of `cell`, as [`Face::bit`]s, that the neighbour there hides
+    /// from `block`.
+    fn hidden_sides(&self, world: &World, cell: IVec3, block: &Block) -> u8 {
         Face::ALL
             .into_iter()
             .filter(|face| {
                 world
                     .state_index(cell + face.offset())
                     .and_then(|index| self.blocks.get(index as usize)?.as_ref())
-                    .is_some_and(|(_, occlusion)| occlusion & face.opposite().bit() != 0)
+                    .is_some_and(|(neighbour, occlusion)| {
+                        let hides = if neighbour.name() == block.name() {
+                            occlusion.any | occlusion.same_block
+                        } else {
+                            occlusion.any
+                        };
+                        hides & face.opposite().bit() != 0
+                    })
             })
             .fold(0, |hidden, face| hidden | face.bit())
     }
@@ -292,8 +307,29 @@ mod tests {
                     "parent": "cube_all",
                     "textures": { "all": "stone" },
                     "elements_from": "cube"
+                },
+                "glass": {
+                    "file_name": "glass.json",
+                    "parent": "cube_all",
+                    "textures": { "all": "glass" },
+                    "elements_from": "cube"
+                },
+                "oak_leaves": {
+                    "file_name": "oak_leaves.json",
+                    "parent": "cube_all",
+                    "textures": { "all": "oak_leaves" },
+                    "elements_from": "cube"
                 }
             }"##,
+        )
+        .unwrap();
+        fs::write(
+            dir.join(crate::constants::TEXTURES_MANIFEST_FILE),
+            r#"{
+                "stone": { "file_name": "stone.png", "format": "png", "has_alpha": false },
+                "glass": { "file_name": "glass.png", "format": "png", "has_alpha": true },
+                "oak_leaves": { "file_name": "oak_leaves.png", "format": "png", "has_alpha": true }
+            }"#,
         )
         .unwrap();
         let libraries = (
@@ -301,8 +337,10 @@ mod tests {
             TextureLibrary::from_paths(&dir, Config::missing_texture_path()),
         );
         // Resolving reads the model files; once cached the directory can go.
-        let state = stone();
-        libraries.0.resolve(&state.name, &state.properties);
+        for name in ["stone", "glass", "oak_leaves"] {
+            let state = BlockState::default_of(name);
+            libraries.0.resolve(&state.name, &state.properties);
+        }
         fs::remove_dir_all(dir).ok();
         libraries
     }
@@ -390,6 +428,55 @@ mod tests {
         touched.sort_by_key(|chunk| chunk.x);
         assert_eq!(touched, [IVec3::new(-1, 0, 0), IVec3::ZERO]);
         assert_eq!(quads(&chunks), 10);
+    }
+
+    #[test]
+    fn transparent_blocks_hide_faces_only_of_their_own_kind() {
+        let (models, textures) = libraries();
+        let glass = BlockState::default_of("glass");
+        let leaves = BlockState::default_of("oak_leaves");
+        let column = |blocks: [&BlockState; 2], step: IVec3| {
+            let mut world = World::new();
+            world.place(IVec3::ZERO, blocks[0]);
+            world.place(step, blocks[1]);
+            fresh_quads(&world, &models, &textures)
+        };
+        for step in [IVec3::X, IVec3::Y, IVec3::Z] {
+            // A transparent block hides the face it shares with its own kind.
+            // Stone hides glass's face and keeps its own.
+            assert_eq!(column([&glass, &glass], step), 10, "{step}");
+            assert_eq!(column([&glass, &stone()], step), 11, "{step}");
+            assert_eq!(column([&leaves, &leaves], step), 10, "{step}");
+            assert_eq!(column([&glass, &leaves], step), 12, "{step}");
+        }
+    }
+
+    #[test]
+    fn a_block_drawn_with_the_missing_texture_hides_what_that_texture_hides() {
+        let (models, _) = libraries();
+        let unknown = BlockState::default_of("no_such_block");
+        let mut world = World::new();
+        world.place(IVec3::ZERO, &stone());
+        world.place(IVec3::Y, &unknown);
+        let dir = std::env::temp_dir().join(format!(
+            "minecraft-nbt-editor-missing-alpha-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        for (alpha, quads) in [(u8::MAX, 10), (0, 11)] {
+            let path = dir.join(format!("missing-{alpha}.png"));
+            image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 255, alpha]))
+                .save(&path)
+                .unwrap();
+            fs::write(
+                dir.join(crate::constants::TEXTURES_MANIFEST_FILE),
+                r#"{ "stone": { "file_name": "stone.png", "format": "png", "has_alpha": false } }"#,
+            )
+            .unwrap();
+            let textures = TextureLibrary::from_paths(&dir, &path);
+            assert_eq!(fresh_quads(&world, &models, &textures), quads, "{alpha}");
+        }
+        fs::remove_dir_all(dir).ok();
     }
 
     #[test]

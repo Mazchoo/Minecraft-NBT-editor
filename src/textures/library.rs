@@ -94,6 +94,15 @@ impl TextureLibrary {
         self.textures.get(key)
     }
 
+    /// Whether the image drawn for `key` has pixels that are not opaque. A
+    /// key outside the library draws the missing texture.
+    pub fn has_alpha(&self, key: &str) -> bool {
+        match self.textures.get(key) {
+            Some(texture) => texture.has_alpha(),
+            None => self.missing.pixels().any(|pixel| pixel.0[3] < u8::MAX),
+        }
+    }
+
     #[allow(dead_code)]
     pub fn len(&self) -> usize {
         self.textures.len()

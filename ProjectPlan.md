@@ -329,8 +329,10 @@ buffers of its own; every cell emits the faces its six neighbours leave uncovere
 ### 5.10. Face Culling
 
 *   A face with a `cullface`, or one spanning a whole side of its cell, is skipped when the
-    neighbour on that side fully covers the shared face with an opaque texture. Nothing else is
-    culled.
+    neighbour on that side fully covers the shared face with an opaque texture, or is the same
+    block and fully covers it with any texture (glass against glass, water against water). Nothing
+    else is culled.
+*   A texture key outside the library is as opaque as the missing texture image.
 *   `Block::occlusion_mask` gives the sides a block fully hides. `Invisible`, `BlockEntity`, `Sign`,
     `Banner`, `Chest`, `Head`, `Bed`, `Conduit` and `EndPortal` hide nothing. `Liquid` hides the
     sides whose texture is opaque.
