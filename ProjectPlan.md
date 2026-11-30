@@ -344,7 +344,8 @@ buffers of its own; every cell emits the faces its six neighbours leave uncovere
 ### 6.1. Placement
 
 The cursor ray hits the nearest block face, or the ground plane (`y = 0`), treated as the `Up` face
-of the cell below. The hit face is highlighted (`Config::HIGHLIGHT_COLOR`) while the Place tool is
+of the cell below. With the camera below the ground, any block on the ray wins over the ground; the
+ground is hit only when the ray reaches no block. The hit face is highlighted (`Config::HIGHLIGHT_COLOR`) while the Place tool is
 active.
 
 *   **E** toggles facing mode. While it is on, the highlight uses `Config::HIGHLIGHT_FACING_COLOR`.
@@ -417,10 +418,17 @@ NBT parsing (`fastnbt`), texture and model caches, model resolution, world stora
 
 wgpu pipelines, mesh builder with culling, raycast face highlight.
 
+- Blocks are uploaded in chunks in terms of vertex data
+- When a block is placed culling is checked on all its faces, when a full block faces a full block then the faces cancel each other out and the mesh is altered so that those two faces are not rendered.
+
 ### Phase 3: Editor
 
 egui panels (tools, block picker, properties, hotbar) and commands: placement, deletion, selection,
 translation, rotation, and line, cuboid and cylinder placement.
+
+- A symbol indicates the type of placement tool
+- All updates are done by transactions and they can be reveresed
+- There is a queue kept of all previous updates and can be undone with Ctrl+Z
 
 ### Phase 4: Import and Export
 
@@ -442,7 +450,6 @@ There are also layers to classify blocks and entities and determine individual b
 ## Open Issues
 
 - Full block should be placed below highlighted face (if there is space) else on top
-- Going below the ground should make the ground unselectable
 - R will rotate current block on selected face
 - F will cycle though variants of a block
 - T will push the current block forward
