@@ -371,7 +371,7 @@ mod tests {
         assert_eq!(face(&element, Face::South).uv(), [4.0, 6.0, 0.0, 0.0]);
         assert_eq!(face(&element, Face::Up).uv(), [0.0, 2.0, 4.0, 0.0]);
         assert_eq!(face(&element, Face::Down).uv(), [0.0, 0.0, 4.0, 2.0]);
-        assert_eq!(face(&element, Face::West).uv(), [0.0, 6.0, 2.0, 0.0]);
+        assert_eq!(face(&element, Face::West).uv(), [2.0, 6.0, 0.0, 0.0]);
     }
 
     #[test]
@@ -392,7 +392,7 @@ mod tests {
         // The head's right side is on the west; its edge by the face is south.
         let right = face(&element, Face::West);
         assert_eq!(right.texture(), "west");
-        assert_eq!(right.uv(), [8.0, 0.0, 0.0, 8.0]);
+        assert_eq!(right.uv(), [0.0, 0.0, 8.0, 8.0]);
     }
 
     #[test]

@@ -136,7 +136,7 @@ fn emit_element(
         let shade = if element.shade() { face.shade() } else { 1.0 };
         let color = shade_color(block.tint(face_data.tint_index()), shade);
         let tile = tile_of(face_data.texture());
-        let uv_rotation = uv_rotation_with_lock(face, face_data.uv_rotation(), state, uvlock);
+        let uv_rotation = face_data.uv_rotation();
         let mut corners = [[0.0f32; 5]; 4];
         for (i, unit) in unit_corners.iter().enumerate() {
             let mut p = map_unit_to_element(unit, element.from(), element.to());
@@ -145,7 +145,10 @@ fn emit_element(
             }
             p = state.apply(p);
             let world = origin + p / 16.0;
-            let uv = apply_uv(face_data, unit[3], unit[4], uv_rotation);
+            let mut uv = apply_uv(face_data, unit[3], unit[4], uv_rotation);
+            if uvlock {
+                uv = lock_uv(uv, face, state);
+            }
             corners[i] = [world.x, world.y, world.z, uv[0], uv[1]];
         }
         emit_quad_abs(mesh, corners, tile, color);
@@ -205,16 +208,34 @@ fn apply_uv(face: &ElementFace, s: f32, t: f32, uv_rotation: u16) -> [f32; 2] {
     [(u1 + (u2 - u1) * s) / 16.0, (v1 + (v2 - v1) * t) / 16.0]
 }
 
-fn uv_rotation_with_lock(face: Face, uv_rotation: u16, state: StateRotation, uvlock: bool) -> u16 {
-    if !uvlock {
-        return uv_rotation;
+/// World directions in which U and V grow across `face`, matching the
+/// projection of [`crate::models::element::default_uv`].
+fn uv_axes(face: Face) -> (Vec3, Vec3) {
+    match face {
+        Face::Down => (Vec3::X, Vec3::NEG_Z),
+        Face::Up => (Vec3::X, Vec3::Z),
+        Face::North => (Vec3::NEG_X, Vec3::NEG_Y),
+        Face::South => (Vec3::X, Vec3::NEG_Y),
+        Face::West => (Vec3::Z, Vec3::NEG_Y),
+        Face::East => (Vec3::NEG_Z, Vec3::NEG_Y),
     }
-    let extra = match face {
-        Face::Up => state.y(),
-        Face::Down => (360 - state.y() % 360) % 360,
-        _ => 0,
-    };
-    (uv_rotation + extra) % 360
+}
+
+/// Turns a texture coordinate of `face` about the texture centre so the
+/// texture keeps its world alignment once `state` has rotated the geometry.
+///
+/// The coordinate itself is turned, not the corner order, so a rectangle that
+/// is not square keeps its proportions on the rotated face.
+fn lock_uv(uv: [f32; 2], face: Face, state: StateRotation) -> [f32; 2] {
+    if state.is_identity() {
+        return uv;
+    }
+    let centre = Vec3::splat(8.0);
+    let (u_axis, v_axis) = uv_axes(face);
+    let offset = u_axis * (uv[0] - 0.5) + v_axis * (uv[1] - 0.5);
+    let turned = state.apply(centre + offset) - centre;
+    let (u_world, v_world) = uv_axes(face.after_geometry_rotation(state));
+    [0.5 + turned.dot(u_world), 0.5 + turned.dot(v_world)]
 }
 
 fn face_texture(elements: &[Element], face: Face) -> &str {
@@ -594,6 +615,67 @@ mod tests {
             "still occupies the unit cell, got max={max}"
         );
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn locked_uv_follows_the_world_position() {
+        // A point on a face sits at the texture coordinate its position
+        // projects to; under uvlock that must still hold after rotation.
+        for face in Face::ALL {
+            let (u_axis, v_axis) = uv_axes(face);
+            for (x, y) in [(0, 0), (90, 0), (180, 0), (270, 0), (0, 90), (0, 270), (180, 90)] {
+                let state = StateRotation::new(x, y);
+                let world_face = face.after_geometry_rotation(state);
+                let (u_world, v_world) = uv_axes(world_face);
+                for uv in [[0.5, 0.0], [1.0, 0.25], [0.75, 1.0]] {
+                    let centre = Vec3::splat(8.0);
+                    let point = centre
+                        + face.offset().as_vec3() * 8.0
+                        + (u_axis * (uv[0] - 0.5) + v_axis * (uv[1] - 0.5)) * 16.0;
+                    let moved = state.apply(point) - centre;
+                    let expected = [
+                        0.5 + moved.dot(u_world) / 16.0,
+                        0.5 + moved.dot(v_world) / 16.0,
+                    ];
+                    let locked = lock_uv(uv, face, state);
+                    assert!(
+                        (locked[0] - expected[0]).abs() < 1e-5
+                            && (locked[1] - expected[1]).abs() < 1e-5,
+                        "{face:?} x={x} y={y}: {locked:?} != {expected:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn face_corners_follow_the_default_projection() {
+        // Each corner's s/t is where its position projects on that face, so
+        // textures are not mirrored on any side.
+        for (face, corners) in FACE_CORNERS {
+            let (u_axis, v_axis) = uv_axes(face);
+            for corner in corners {
+                let offset = Vec3::new(corner[0], corner[1], corner[2]) - Vec3::splat(0.5);
+                assert_eq!(
+                    [0.5 + offset.dot(u_axis), 0.5 + offset.dot(v_axis)],
+                    [corner[3], corner[4]],
+                    "{face:?} corner {corner:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn locked_uv_keeps_a_half_width_rectangle_in_proportion() {
+        // Top step of a stair: an 8x16 strip of the texture on the up face.
+        let state = StateRotation::new(0, 90);
+        let corners = [[0.5, 0.0], [1.0, 0.0], [1.0, 1.0], [0.5, 1.0]];
+        let locked = corners.map(|uv| lock_uv(uv, Face::Up, state));
+        let width = locked.iter().map(|uv| uv[0]).fold(f32::MIN, f32::max)
+            - locked.iter().map(|uv| uv[0]).fold(f32::MAX, f32::min);
+        let height = locked.iter().map(|uv| uv[1]).fold(f32::MIN, f32::max)
+            - locked.iter().map(|uv| uv[1]).fold(f32::MAX, f32::min);
+        assert!((width - 1.0).abs() < 1e-5 && (height - 0.5).abs() < 1e-5);
     }
 
     #[test]
