@@ -48,6 +48,13 @@ pub const TRUE_VALUE: &str = "true";
 /// Blockstate property naming the direction a block points.
 pub const FACING_PROPERTY: &str = "facing";
 
+/// Blockstate property turning a free-standing sign, banner or head about
+/// the vertical, clockwise from above.
+pub const ROTATION_PROPERTY: &str = "rotation";
+
+/// Number of values [`ROTATION_PROPERTY`] takes for a full turn.
+pub const ROTATION_STEPS: u8 = 16;
+
 /// Blockstate property naming which half of a double chest a block is.
 pub const CHEST_TYPE_PROPERTY: &str = "type";
 

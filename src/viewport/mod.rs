@@ -12,7 +12,7 @@ use crate::block_models::ModelLibrary;
 use crate::config::Config;
 use crate::rendering::{self, Highlight, Scene, SceneMesh};
 use crate::textures::TextureLibrary;
-use crate::transactions::{History, PlaceBlock, PlaceBlockFacing, RemoveBlock};
+use crate::transactions::{History, PlaceBlock, PlaceBlockFacing, RemoveBlock, RotateBlock};
 use crate::ui::left_panel::Tool;
 use crate::world::{BlockState, World};
 
@@ -81,8 +81,9 @@ impl Viewport {
                 .view_face(target.face_centre(), target.face.offset().as_vec3());
         }
 
-        let facing = tool == Tool::Extend;
-        let hit = placement_hit(&self.camera, &response, rect, aspect, world);
+        // The Rotate tool acts on blocks only, so it ignores the ground.
+        let hit = placement_hit(&self.camera, &response, rect, aspect, world)
+            .filter(|hit| tool != Tool::Rotate || world.is_occupied(hit.cell));
 
         // Q: return the camera to the view it starts with.
         if key_pressed(ui, egui::Key::Q) {
@@ -92,14 +93,19 @@ impl Viewport {
 
         if response.clicked()
             && let Some(hit) = hit
-            && let Some(state) = selected_state
         {
             let cell = hit.placement_cell();
-            let state = state.clone();
-            if facing {
-                history.execute(world, PlaceBlockFacing::new(cell, state, hit.face));
-            } else {
-                history.execute(world, PlaceBlock::new(cell, state));
+            match (tool, selected_state.cloned()) {
+                (Tool::Rotate, _) => {
+                    history.execute(world, RotateBlock::new(hit.cell, hit.face));
+                }
+                (Tool::Place, Some(state)) => {
+                    history.execute(world, PlaceBlock::new(cell, state));
+                }
+                (Tool::Extend, Some(state)) => {
+                    history.execute(world, PlaceBlockFacing::new(cell, state, hit.face));
+                }
+                (Tool::Place | Tool::Extend, None) => {}
             }
         }
 
@@ -125,10 +131,10 @@ impl Viewport {
                 highlight: hit.map(|hit| Highlight {
                     cell: hit.cell,
                     face: hit.face,
-                    color: if facing {
-                        Config::HIGHLIGHT_FACING_COLOR
-                    } else {
-                        Config::HIGHLIGHT_COLOR
+                    color: match tool {
+                        Tool::Place => Config::HIGHLIGHT_COLOR,
+                        Tool::Extend => Config::HIGHLIGHT_FACING_COLOR,
+                        Tool::Rotate => Config::HIGHLIGHT_ROTATE_COLOR,
                     },
                 }),
             },

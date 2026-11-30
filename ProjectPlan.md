@@ -346,12 +346,16 @@ buffers of its own; every cell emits the faces its six neighbours leave uncovere
 The cursor ray hits the nearest block face, or the ground plane (`y = 0`), treated as the `Up` face
 of the cell below. Blocks take priority from either side of the ground: the ground is hit only when
 the ray reaches no block. The hit face is highlighted: `Config::HIGHLIGHT_COLOR` with the Place
-tool, `Config::HIGHLIGHT_FACING_COLOR` with the Extend tool. These are the only two tools.
+tool, `Config::HIGHLIGHT_FACING_COLOR` with the Extend tool, `Config::HIGHLIGHT_ROTATE_COLOR` with
+the Rotate tool. The Rotate tool ignores the ground.
 
-*   **P** switches to the Place tool and **E** to the Extend tool. The hotbar shows the active
-    tool at its left end. Both keys are ignored while a text field has keyboard focus.
-*   **Click** places the selected block in the empty cell outside the highlighted face: in its
-    current variant (6.5), or with the Extend tool, with `facing` also set to the hit face.
+*   **P** switches to the Place tool, **E** to the Extend tool and **R** to the Rotate tool. The
+    hotbar shows the active tool at its left end. The keys are ignored while a text field has
+    keyboard focus.
+*   **Click** with Place or Extend places the selected block in the empty cell outside the
+    highlighted face: in its current variant (6.5), or with the Extend tool, with `facing` also
+    set to the hit face.
+*   **Click** with Rotate turns the highlighted block about the axis through the hit face (6.6).
 *   **Right click** removes the highlighted block.
 
 ### 6.2. Undo
@@ -363,8 +367,8 @@ Each edit is a `Transaction`. `History` applies it, keeps the last `Config::undo
 | --- | --- | --- |
 | `PlaceBlock` | Place a block state in an empty cell | Remove it, if the cell still holds that state |
 | `PlaceBlockFacing` | `PlaceBlock` with `facing` set to the hit face | Same as `PlaceBlock` |
-
-Right-click removal is not recorded.
+| `RemoveBlock` | Remove the block in a cell | Put it back, if the cell is still empty |
+| `RotateBlock` | Replace a block's state with the turned one (6.6) | Restore the state, if the cell still holds the turned one |
 
 ### 6.3. World Storage
 
@@ -405,6 +409,23 @@ the world with it.
 *   The hotbar shows the block, the current variant and its position (`3/40`) on the left, and
     the previous and next variants on the right.
 *   A click places `BlockState { name, properties }` with the current variant's properties.
+
+### 6.6. Rotation
+
+`BlockState::rotated(face)` turns a state a quarter turn about the axis through `face`, clockwise
+as seen looking at that face. Only the block's properties change:
+
+| Property | Turned value |
+| --- | --- |
+| `facing` | the direction it turns to |
+| `axis` | the axis it turns to |
+| `rotation` | +4 about `Up`, -4 about `Down`, unchanged about a side |
+| `north`, `east`, `south`, `west`, `up`, `down` | each value moves to the side it turns to |
+
+*   A turn that would move a side value to a side the state has no property for is not possible.
+*   When the quarter turn is not possible or changes nothing, the half turn is taken, then the
+    three-quarter turn. When none changes the state, nothing happens.
+*   The turned value is not checked against the block's blockstate file.
 
 ---
 
@@ -450,7 +471,6 @@ There are also layers to classify blocks and entities and determine individual b
 ## Open Issues
 
 - Full block should be placed below highlighted face (if there is space) else on top
-- R will rotate current block on selected face
 - F will cycle though variants of a block
 - T will push the current block forward
 - G will duplicate the current selected block

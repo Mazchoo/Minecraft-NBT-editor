@@ -7,12 +7,14 @@
 mod place_block;
 mod place_block_facing;
 mod remove_block;
+mod rotate_block;
 
 use std::collections::VecDeque;
 
 pub use place_block::PlaceBlock;
 pub use place_block_facing::PlaceBlockFacing;
 pub use remove_block::RemoveBlock;
+pub use rotate_block::RotateBlock;
 
 use crate::world::World;
 

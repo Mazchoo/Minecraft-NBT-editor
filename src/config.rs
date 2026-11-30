@@ -47,6 +47,10 @@ impl Config {
     /// highlighted face.
     pub const HIGHLIGHT_FACING_COLOR: [f32; 4] = [0.25, 0.8, 1.0, 0.45];
 
+    /// RGBA colour of the overlay on the block face a click with the Rotate
+    /// tool would turn the block about.
+    pub const HIGHLIGHT_ROTATE_COLOR: [f32; 4] = [1.0, 0.45, 0.85, 0.45];
+
     /// Distance, in blocks, the placement overlay floats above the face it
     /// marks. The overlay is coplanar with that face, so without a small gap
     /// the two fight over the depth buffer and the overlay flickers.

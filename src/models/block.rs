@@ -127,6 +127,27 @@ impl Face {
         }
     }
 
+    /// The positive face on the axis an `axis` blockstate value names.
+    pub fn from_axis_name(name: &str) -> Option<Self> {
+        match name {
+            "x" => Some(Self::East),
+            "y" => Some(Self::Up),
+            "z" => Some(Self::South),
+            _ => None,
+        }
+    }
+
+    /// This face after a quarter turn about the axis through `about`,
+    /// clockwise as seen looking at `about` from outside the block.
+    pub fn turned_about(self, about: Self) -> Self {
+        let (v, n) = (self.offset(), about.offset());
+        let turned = v.cross(n) + n * n.dot(v);
+        Self::ALL
+            .into_iter()
+            .find(|face| face.offset() == turned)
+            .unwrap_or(self)
+    }
+
     pub fn index(self) -> usize {
         self as usize
     }

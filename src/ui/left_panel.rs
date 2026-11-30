@@ -5,15 +5,18 @@ pub enum Tool {
     Place,
     /// Places like [`Tool::Place`], with `facing` set to the hit face.
     Extend,
+    /// Turns the clicked block about the axis through the hit face.
+    Rotate,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 2] = [Tool::Place, Tool::Extend];
+    pub const ALL: [Tool; 3] = [Tool::Place, Tool::Extend, Tool::Rotate];
 
     pub fn name(self) -> &'static str {
         match self {
             Tool::Place => "Place",
             Tool::Extend => "Extend",
+            Tool::Rotate => "Rotate",
         }
     }
 
@@ -22,6 +25,7 @@ impl Tool {
         match self {
             Tool::Place => "P",
             Tool::Extend => "E",
+            Tool::Rotate => "R",
         }
     }
 }
