@@ -344,9 +344,9 @@ buffers of its own; every cell emits the faces its six neighbours leave uncovere
 ### 6.1. Placement
 
 The cursor ray hits the nearest block face, or the ground plane (`y = 0`), treated as the `Up` face
-of the cell below. With the camera below the ground, any block on the ray wins over the ground; the
-ground is hit only when the ray reaches no block. The hit face is highlighted (`Config::HIGHLIGHT_COLOR`) while the Place tool is
-active.
+of the cell below. Blocks take priority from either side of the ground: the ground is hit only when
+the ray reaches no block. The hit face is highlighted (`Config::HIGHLIGHT_COLOR`) while the Place
+tool is active.
 
 *   **E** toggles facing mode. While it is on, the highlight uses `Config::HIGHLIGHT_FACING_COLOR`.
     E is ignored while a text field has keyboard focus.

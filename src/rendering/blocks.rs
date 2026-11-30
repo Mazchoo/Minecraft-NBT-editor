@@ -298,12 +298,7 @@ fn create_texture_array(device: &wgpu::Device, page_count: u32) -> wgpu::Texture
     })
 }
 
-fn write_texture_array(
-    queue: &wgpu::Queue,
-    texture: &wgpu::Texture,
-    data: &[u8],
-    page_count: u32,
-) {
+fn write_texture_array(queue: &wgpu::Queue, texture: &wgpu::Texture, data: &[u8], page_count: u32) {
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture,
@@ -435,7 +430,13 @@ mod tests {
         let TexturePages { data, page_count } = pack_pages(&tiles);
         assert_eq!(page_count, 2);
         assert_eq!(data.len(), PAGE_BYTES * 2);
-        for i in [0, 1, Config::TEXTURE_PAGE_TILES as usize, TILES_PER_PAGE - 1, count - 1] {
+        for i in [
+            0,
+            1,
+            Config::TEXTURE_PAGE_TILES as usize,
+            TILES_PER_PAGE - 1,
+            count - 1,
+        ] {
             assert_eq!(tile_origin_pixel(&data, i), [i as u8, 0, 0, 255]);
         }
     }

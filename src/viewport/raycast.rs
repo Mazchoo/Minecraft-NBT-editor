@@ -34,27 +34,18 @@ impl FaceHit {
     }
 }
 
-/// Nearest hit along `origin + t * dir` (`dir` need not be normalised, `t > 0`).
+/// Hit along `origin + t * dir` (`dir` need not be normalised, `t > 0`).
 ///
-/// Occupied voxels win over a coplanar ground hit so clicking the underside of
-/// a block at `y = 0` targets that face rather than the ground cell it occupies.
+/// The nearest block on the ray always wins, from either side of the ground:
+/// the ground plane does not occlude and is hit only when the ray reaches no
+/// block.
 pub fn pick(origin: Vec3, dir: Vec3, occupied: impl Fn(IVec3) -> bool) -> Option<FaceHit> {
     if dir.length_squared() < DIR_EPS * DIR_EPS {
         return None;
     }
-    let block = voxel_hit(origin, dir, &occupied);
-    let ground = ground_hit(origin, dir, &occupied);
-    match (block, ground) {
-        (Some((bt, bhit)), Some((gt, ghit))) => {
-            if bt <= gt + T_EPS {
-                Some(bhit)
-            } else {
-                Some(ghit)
-            }
-        }
-        (Some((_, hit)), None) | (None, Some((_, hit))) => Some(hit),
-        (None, None) => None,
-    }
+    voxel_hit(origin, dir, &occupied)
+        .or_else(|| ground_hit(origin, dir, &occupied))
+        .map(|(_, hit)| hit)
 }
 
 fn ground_hit(origin: Vec3, dir: Vec3, occupied: impl Fn(IVec3) -> bool) -> Option<(f32, FaceHit)> {
@@ -221,6 +212,29 @@ mod tests {
         // Looking straight down onto that column still hits the block, not the ground.
         let hit = pick(Vec3::new(2.5, 8.0, 3.5), Vec3::NEG_Y, occupied).unwrap();
         assert_eq!(hit.cell, IVec3::new(2, 0, 3));
+        assert_eq!(hit.face, Face::Up);
+    }
+
+    #[test]
+    fn from_below_ground_a_block_beyond_the_ground_wins() {
+        let occupied = |c: IVec3| c == IVec3::new(0, 3, 0);
+        let hit = pick(Vec3::new(0.5, -5.0, 0.5), Vec3::Y, occupied).unwrap();
+        assert_eq!(hit.cell, IVec3::new(0, 3, 0));
+        assert_eq!(hit.face, Face::Down);
+    }
+
+    #[test]
+    fn from_above_ground_a_block_beyond_the_ground_wins() {
+        let occupied = |c: IVec3| c == IVec3::new(0, -4, 0);
+        let hit = pick(Vec3::new(0.5, 5.0, 0.5), Vec3::NEG_Y, occupied).unwrap();
+        assert_eq!(hit.cell, IVec3::new(0, -4, 0));
+        assert_eq!(hit.face, Face::Up);
+    }
+
+    #[test]
+    fn from_below_ground_without_a_block_the_ground_is_hit() {
+        let hit = pick(Vec3::new(0.5, -5.0, 0.5), Vec3::Y, none).unwrap();
+        assert_eq!(hit.cell, IVec3::new(0, -1, 0));
         assert_eq!(hit.face, Face::Up);
     }
 
