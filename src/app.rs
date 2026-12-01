@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -8,8 +8,10 @@ use eframe::egui;
 use crate::block_models::ModelLibrary;
 use crate::config::{CONFIG, Config};
 use crate::constants::HOTBAR_LABEL_WIDTH_FRACTION;
+use crate::export;
 use crate::import::jar::{ImportedAssets, JarError, import_from_jar};
-use crate::import::nbt::{self, StructureError};
+use crate::import::nbt::{self, Imported, StructureError};
+use crate::nbt::Document;
 use crate::rendering;
 use crate::textures::TextureLibrary;
 use crate::transactions::History;
@@ -26,7 +28,7 @@ struct PendingJarImport {
 
 struct PendingNbtImport {
     path: PathBuf,
-    rx: mpsc::Receiver<Result<World, StructureError>>,
+    rx: mpsc::Receiver<Result<Imported, StructureError>>,
 }
 
 pub struct App {
@@ -42,6 +44,9 @@ pub struct App {
     variant_steps: i32,
     viewport: Viewport,
     world: World,
+    /// The structure file `world` was imported from, which an export starts
+    /// from. `None` for a world that was not imported.
+    source: Option<Document>,
     history: History,
     textures: TextureLibrary,
     models: ModelLibrary,
@@ -71,6 +76,7 @@ impl App {
             variant_steps: 0,
             viewport: Viewport::new(),
             world: World::new(),
+            source: None,
             history: History::new(CONFIG.undo_history_limit()),
             textures,
             models,
@@ -224,19 +230,32 @@ impl App {
             Some(Ok(result)) => {
                 let path = self.nbt_import.take().expect("pending import").path;
                 match result {
-                    Ok(world) => {
+                    Ok(imported) => {
                         log::info!(
                             "imported {} blocks from {}",
-                            world.blocks().count(),
+                            imported.world.blocks().count(),
                             path.display()
                         );
-                        self.world = world;
+                        self.world = imported.world;
+                        self.source = Some(imported.document);
                         self.history.clear();
                         self.viewport.frame_world(&self.world);
                     }
                     Err(err) => log::error!("failed to import {}: {err}", path.display()),
                 }
             }
+        }
+    }
+
+    /// Writes the world to `path` as a structure file.
+    fn export_nbt(&self, path: &Path) {
+        match export::nbt::save(&self.world, self.source.as_ref(), path) {
+            Ok(()) => log::info!(
+                "exported {} blocks to {}",
+                self.world.blocks().count(),
+                path.display()
+            ),
+            Err(err) => log::error!("failed to export {}: {err}", path.display()),
         }
     }
 
@@ -254,8 +273,12 @@ impl App {
     }
 
     /// P switches to the Place tool, E to the Extend tool, R to the Rotate
-    /// tool, V to the Variant tool and T to the Push tool.
+    /// tool, V to the Variant tool, T to the Push tool and F to the Flip
+    /// tool.
     fn handle_tool_shortcuts(&mut self, ui: &egui::Ui) {
+        if viewport::key_pressed(ui, egui::Key::F) {
+            self.active_tool = Tool::Flip;
+        }
         if viewport::key_pressed(ui, egui::Key::T) {
             self.active_tool = Tool::Push;
         }
@@ -334,6 +357,7 @@ impl eframe::App for App {
             match ribbon::show(ui, busy, self.models.needs_reimport()) {
                 Some(ribbon::Action::SetJar(path)) => self.start_jar_import(path),
                 Some(ribbon::Action::ImportNbt(path)) => self.start_nbt_import(path),
+                Some(ribbon::Action::ExportNbt(path)) => self.export_nbt(&path),
                 None => return,
             }
             ui.ctx().request_repaint();

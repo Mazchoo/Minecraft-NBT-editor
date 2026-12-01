@@ -148,6 +148,17 @@ impl Face {
             .unwrap_or(self)
     }
 
+    /// This face after a flip across the plane through the block's centre
+    /// parallel to `across`: the faces on `across`'s axis swap, the others
+    /// stay.
+    pub fn mirrored_across(self, across: Self) -> Self {
+        if self.axis_name() == across.axis_name() {
+            self.opposite()
+        } else {
+            self
+        }
+    }
+
     pub fn index(self) -> usize {
         self as usize
     }

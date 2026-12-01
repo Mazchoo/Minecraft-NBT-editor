@@ -1,0 +1,413 @@
+//! Writing a [`World`] to a Minecraft structure `.nbt` file.
+//!
+//! The export starts from the file the world was imported from and replaces
+//! only what the world holds: `size`, the palette and `blocks`. Every other
+//! tag, the order of the tags and the order of the blocks are the file's, so
+//! a world that was not edited is written back byte for byte.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+
+use flate2::{Compression, GzBuilder};
+use glam::IVec3;
+
+use crate::constants::{
+    BLOCK_ENTITY_TAG, BLOCK_POS_TAG, BLOCK_STATE_TAG, ENTITY_BLOCK_POS_TAG, ENTITY_POS_TAG,
+    EXPORT_DATA_VERSION, PALETTE_NAME_TAG, PALETTE_PROPERTIES_TAG, STRUCTURE_BLOCKS_TAG,
+    STRUCTURE_DATA_VERSION_TAG, STRUCTURE_ENTITIES_TAG, STRUCTURE_PALETTE_TAG,
+    STRUCTURE_PALETTES_TAG, STRUCTURE_SIZE_TAG,
+};
+use crate::import::nbt::{
+    StructureError, block_entries, has_several_palettes, is_air, palette_entries, read_block,
+};
+use crate::nbt::{Compound, Document, List, Tag};
+use crate::world::{BlockState, World};
+
+/// Writes `world` to `path` as a gzipped structure file. `source` is the
+/// file the world was imported from, if it was.
+pub fn save(world: &World, source: Option<&Document>, path: &Path) -> Result<(), StructureError> {
+    fs::write(path, to_bytes(world, source)?)?;
+    Ok(())
+}
+
+/// `world` as a gzipped structure file, compressed the way Minecraft
+/// compresses it.
+pub fn to_bytes(world: &World, source: Option<&Document>) -> Result<Vec<u8>, StructureError> {
+    let raw = to_document(world, source)?.to_bytes()?;
+    let mut encoder = GzBuilder::new().write(Vec::new(), Compression::default());
+    encoder.write_all(&raw)?;
+    Ok(encoder.finish()?)
+}
+
+/// `world` as a structure, starting from `source`.
+///
+/// `world` must have been built from `source`: its palette starts with the
+/// entries of the file's.
+pub fn to_document(world: &World, source: Option<&Document>) -> Result<Document, StructureError> {
+    let mut document = source.cloned().unwrap_or_else(empty_structure);
+    let root = &mut document.root;
+    let palette = world.palette();
+    let source_palette_len = palette_entries(root)?.len().min(palette.len());
+
+    // Entries the editor added are written only when a block uses them.
+    let added: BTreeSet<u32> = world
+        .blocks()
+        .map(|(_, state)| state)
+        .filter(|&state| state as usize >= source_palette_len)
+        .collect();
+    let written_index = |state: u32| match added.iter().position(|&index| index == state) {
+        Some(position) => (source_palette_len + position) as i32,
+        None => state as i32,
+    };
+
+    // Structure positions start at zero. Blocks placed below that move the
+    // whole structure up.
+    let bounds = world.bounds();
+    let shift = bounds.map_or(IVec3::ZERO, |(min, _)| (-min).max(IVec3::ZERO));
+
+    let mut cells: HashMap<IVec3, u32> = world.blocks().collect();
+    let mut blocks = List::new();
+    for (index, entry) in block_entries(root)?.iter().enumerate() {
+        let (cell, was) = read_block(index, entry, source_palette_len)?;
+        let now = cells.remove(&cell);
+        // The world leaves air cells empty; they stay in the file until a
+        // block takes their place.
+        if now.is_none() && !is_air(&palette[was]) {
+            continue;
+        }
+        let mut entry = entry.clone();
+        let fields = entry.as_compound_mut().expect("read_block checked it");
+        if let Some(now) = now {
+            if palette[now as usize].name != palette[was].name {
+                fields.remove(BLOCK_ENTITY_TAG);
+            }
+            fields.set(BLOCK_STATE_TAG, Tag::Int(written_index(now)));
+        }
+        fields.set(BLOCK_POS_TAG, pos_tag(cell + shift));
+        blocks.push(entry);
+    }
+    let mut placed: Vec<(IVec3, u32)> = cells.into_iter().collect();
+    placed.sort_by_key(|(cell, _)| (cell.y, cell.x, cell.z));
+    for (cell, state) in placed {
+        let mut fields = Compound::new();
+        fields.set(BLOCK_STATE_TAG, Tag::Int(written_index(state)));
+        fields.set(BLOCK_POS_TAG, pos_tag(cell + shift));
+        blocks.push(Tag::Compound(fields));
+    }
+    root.set(STRUCTURE_BLOCKS_TAG, Tag::List(blocks));
+
+    let several = has_several_palettes(root)?;
+    for &index in &added {
+        let entry = palette_tag(&palette[index as usize]);
+        if several {
+            let palettes = root
+                .get_mut(STRUCTURE_PALETTES_TAG)
+                .and_then(Tag::as_list_mut)
+                .ok_or(StructureError::InvalidTag(STRUCTURE_PALETTES_TAG))?;
+            for palette in palettes.items_mut() {
+                palette
+                    .as_list_mut()
+                    .ok_or(StructureError::InvalidTag(STRUCTURE_PALETTES_TAG))?
+                    .push(entry.clone());
+            }
+        } else {
+            if root.get(STRUCTURE_PALETTE_TAG).is_none() {
+                root.set(STRUCTURE_PALETTE_TAG, Tag::List(List::new()));
+            }
+            root.get_mut(STRUCTURE_PALETTE_TAG)
+                .and_then(Tag::as_list_mut)
+                .ok_or(StructureError::InvalidTag(STRUCTURE_PALETTE_TAG))?
+                .push(entry);
+        }
+    }
+
+    // Never smaller than the file's size, so its empty margins are kept.
+    let mut size = size_of(root);
+    if let Some((_, max)) = bounds {
+        size = size.max(max + shift + IVec3::ONE);
+    }
+    root.set(STRUCTURE_SIZE_TAG, pos_tag(size));
+
+    if shift != IVec3::ZERO {
+        shift_entities(root, shift);
+    }
+    Ok(document)
+}
+
+/// What a world that was not imported is written into.
+fn empty_structure() -> Document {
+    let mut root = Compound::new();
+    root.set(STRUCTURE_SIZE_TAG, pos_tag(IVec3::ZERO));
+    root.set(STRUCTURE_BLOCKS_TAG, Tag::List(List::new()));
+    root.set(STRUCTURE_PALETTE_TAG, Tag::List(List::new()));
+    root.set(STRUCTURE_ENTITIES_TAG, Tag::List(List::new()));
+    root.set(STRUCTURE_DATA_VERSION_TAG, Tag::Int(EXPORT_DATA_VERSION));
+    Document {
+        root,
+        ..Document::default()
+    }
+}
+
+fn pos_tag(pos: IVec3) -> Tag {
+    Tag::List(pos.to_array().into_iter().map(Tag::Int).collect())
+}
+
+fn palette_tag(state: &BlockState) -> Tag {
+    let mut entry = Compound::new();
+    entry.set(PALETTE_NAME_TAG, Tag::string(&state.name));
+    if !state.properties.is_empty() {
+        let mut properties = Compound::new();
+        for (name, value) in &state.properties {
+            properties.set(name, Tag::string(value));
+        }
+        entry.set(PALETTE_PROPERTIES_TAG, Tag::Compound(properties));
+    }
+    Tag::Compound(entry)
+}
+
+/// The structure's `size`, or zero when it has none.
+fn size_of(root: &Compound) -> IVec3 {
+    root.get(STRUCTURE_SIZE_TAG)
+        .and_then(Tag::as_list)
+        .and_then(|size| match size.items() {
+            [Tag::Int(x), Tag::Int(y), Tag::Int(z)] => Some(IVec3::new(*x, *y, *z)),
+            _ => None,
+        })
+        .unwrap_or(IVec3::ZERO)
+}
+
+/// Moves every entity by `shift`, along with the blocks.
+fn shift_entities(root: &mut Compound, shift: IVec3) {
+    let Some(entities) = root
+        .get_mut(STRUCTURE_ENTITIES_TAG)
+        .and_then(Tag::as_list_mut)
+    else {
+        return;
+    };
+    for entity in entities.items_mut().filter_map(Tag::as_compound_mut) {
+        for name in [ENTITY_POS_TAG, ENTITY_BLOCK_POS_TAG] {
+            let Some(pos) = entity.get_mut(name).and_then(Tag::as_list_mut) else {
+                continue;
+            };
+            for (coordinate, by) in pos.items_mut().zip(shift.to_array()) {
+                match coordinate {
+                    Tag::Int(value) => *value += by,
+                    Tag::Double(value) => *value += f64::from(by),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+
+    use fastnbt::nbt;
+    use flate2::read::GzDecoder;
+
+    use super::*;
+    use crate::import::nbt::{Imported, from_bytes};
+
+    fn example(name: &str) -> Vec<u8> {
+        fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("example_nbt")
+                .join(name),
+        )
+        .unwrap()
+    }
+
+    fn gunzip(bytes: &[u8]) -> Vec<u8> {
+        let mut raw = Vec::new();
+        GzDecoder::new(bytes).read_to_end(&mut raw).unwrap();
+        raw
+    }
+
+    fn import(value: fastnbt::Value) -> Imported {
+        from_bytes(&fastnbt::to_bytes(&value).unwrap()).unwrap()
+    }
+
+    /// The exported structure read back through fastnbt.
+    fn export(world: &World, source: Option<&Document>) -> fastnbt::Value {
+        fastnbt::from_bytes(&gunzip(&to_bytes(world, source).unwrap())).unwrap()
+    }
+
+    fn state(id: &str) -> BlockState {
+        BlockState::default_of(id)
+    }
+
+    #[test]
+    fn importing_then_exporting_gives_an_identical_file() {
+        let file = example("not_much.nbt");
+        let imported = from_bytes(&file).unwrap();
+        let exported = to_bytes(&imported.world, Some(&imported.document)).unwrap();
+        assert_eq!(exported, file);
+    }
+
+    /// The larger example holds air, block entities and properties. It was
+    /// not gzipped by Minecraft (its gzip header carries a file name and a
+    /// time), so the structure inside is compared.
+    #[test]
+    fn importing_then_exporting_every_block_gives_an_identical_structure() {
+        let file = example("all_blocks.nbt");
+        let imported = from_bytes(&file).unwrap();
+        let exported = to_bytes(&imported.world, Some(&imported.document)).unwrap();
+        assert!(gunzip(&exported) == gunzip(&file));
+    }
+
+    #[test]
+    fn a_new_world_is_written_as_a_whole_structure() {
+        let mut world = World::new();
+        let mut log = state("oak_log");
+        log.properties.insert("axis".into(), "x".into());
+        world.place(IVec3::new(1, 0, 0), &state("stone"));
+        world.place(IVec3::new(0, 0, 2), &log);
+        world.place(IVec3::new(0, 1, 0), &state("stone"));
+        assert_eq!(
+            export(&world, None),
+            nbt!({
+                "size": [2, 2, 3],
+                "blocks": [
+                    { "state": 1, "pos": [0, 0, 2] },
+                    { "state": 0, "pos": [1, 0, 0] },
+                    { "state": 0, "pos": [0, 1, 0] },
+                ],
+                "palette": [
+                    { "Name": "minecraft:stone" },
+                    { "Name": "minecraft:oak_log", "Properties": { "axis": "x" } },
+                ],
+                "entities": [],
+                "DataVersion": EXPORT_DATA_VERSION,
+            })
+        );
+    }
+
+    #[test]
+    fn edits_change_only_the_blocks_they_touch() {
+        let Imported {
+            mut world,
+            document,
+        } = import(nbt!({
+            "size": [3, 1, 1],
+            "palette": [
+                { "Name": "minecraft:chest" },
+                { "Name": "minecraft:air" },
+                { "Name": "minecraft:stone" },
+            ],
+            "blocks": [
+                { "pos": [0, 0, 0], "state": 0, "nbt": { "id": "minecraft:chest" } },
+                { "pos": [1, 0, 0], "state": 1 },
+                { "pos": [2, 0, 0], "state": 2 },
+            ],
+            "Mod_DataVersion": 2,
+        }));
+        // A chest turned keeps its contents; a block placed in an air cell
+        // replaces the air; a removed block is gone; an unused state added
+        // by the editor is not written.
+        let mut turned = state("chest");
+        turned.properties.insert("facing".into(), "east".into());
+        world.remove(IVec3::ZERO);
+        world.place(IVec3::ZERO, &state("dirt"));
+        world.remove(IVec3::ZERO);
+        world.place(IVec3::ZERO, &turned);
+        world.place(IVec3::X, &state("stone"));
+        world.remove(IVec3::new(2, 0, 0));
+        assert_eq!(
+            export(&world, Some(&document)),
+            nbt!({
+                "size": [3, 1, 1],
+                "palette": [
+                    { "Name": "minecraft:chest" },
+                    { "Name": "minecraft:air" },
+                    { "Name": "minecraft:stone" },
+                    { "Name": "minecraft:chest", "Properties": { "facing": "east" } },
+                ],
+                "blocks": [
+                    { "pos": [0, 0, 0], "state": 3, "nbt": { "id": "minecraft:chest" } },
+                    { "pos": [1, 0, 0], "state": 2 },
+                ],
+                "Mod_DataVersion": 2,
+            })
+        );
+    }
+
+    #[test]
+    fn a_replaced_block_loses_its_block_entity() {
+        let Imported {
+            mut world,
+            document,
+        } = import(nbt!({
+            "palette": [{ "Name": "minecraft:chest" }],
+            "blocks": [{ "pos": [0, 0, 0], "state": 0, "nbt": { "id": "minecraft:chest" } }],
+        }));
+        world.remove(IVec3::ZERO);
+        world.place(IVec3::ZERO, &state("stone"));
+        assert_eq!(
+            export(&world, Some(&document)),
+            nbt!({
+                "palette": [{ "Name": "minecraft:chest" }, { "Name": "minecraft:stone" }],
+                "blocks": [{ "pos": [0, 0, 0], "state": 1 }],
+                "size": [1, 1, 1],
+            })
+        );
+    }
+
+    #[test]
+    fn blocks_below_zero_move_the_structure_up() {
+        let Imported {
+            mut world,
+            document,
+        } = import(nbt!({
+            "size": [1, 1, 1],
+            "palette": [{ "Name": "minecraft:stone" }],
+            "blocks": [{ "pos": [0, 0, 0], "state": 0 }],
+            "entities": [{ "pos": [0.5, 0.0, 0.5], "blockPos": [0, 0, 0], "nbt": {} }],
+        }));
+        world.place(IVec3::new(0, -2, 0), &state("stone"));
+        assert_eq!(
+            export(&world, Some(&document)),
+            nbt!({
+                "size": [1, 3, 1],
+                "palette": [{ "Name": "minecraft:stone" }],
+                "blocks": [
+                    { "pos": [0, 2, 0], "state": 0 },
+                    { "state": 0, "pos": [0, 0, 0] },
+                ],
+                "entities": [{ "pos": [0.5, 2.0, 0.5], "blockPos": [0, 2, 0], "nbt": {} }],
+            })
+        );
+    }
+
+    #[test]
+    fn new_states_are_added_to_every_one_of_several_palettes() {
+        let Imported {
+            mut world,
+            document,
+        } = import(nbt!({
+            "palettes": [
+                [{ "Name": "minecraft:stone" }],
+                [{ "Name": "minecraft:granite" }],
+            ],
+            "blocks": [{ "pos": [0, 0, 0], "state": 0 }],
+        }));
+        world.place(IVec3::X, &state("glass"));
+        assert_eq!(
+            export(&world, Some(&document)),
+            nbt!({
+                "palettes": [
+                    [{ "Name": "minecraft:stone" }, { "Name": "minecraft:glass" }],
+                    [{ "Name": "minecraft:granite" }, { "Name": "minecraft:glass" }],
+                ],
+                "blocks": [
+                    { "pos": [0, 0, 0], "state": 0 },
+                    { "state": 1, "pos": [1, 0, 0] },
+                ],
+                "size": [2, 1, 1],
+            })
+        );
+    }
+}

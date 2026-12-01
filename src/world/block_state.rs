@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use crate::constants::{
-    AXIS_PROPERTY, DEFAULT_NAMESPACE, FACING_PROPERTY, ROTATION_PROPERTY, ROTATION_STEPS,
+    AXIS_PROPERTY, DEFAULT_NAMESPACE, FACING_PROPERTY, FLIPPED_VALUES, ROTATION_PROPERTY,
+    ROTATION_STEPS,
 };
 use crate::models::Face;
 
@@ -48,6 +49,79 @@ impl BlockState {
                 properties,
             })
     }
+
+    /// This state mirrored across the plane through the block's centre
+    /// parallel to `across`, so that face and its opposite swap. `None` when
+    /// its properties cannot express the flip or it changes nothing.
+    pub fn flipped(&self, across: Face) -> Option<Self> {
+        mirrored(&self.properties, across)
+            .filter(|properties| *properties != self.properties)
+            .map(|properties| Self {
+                name: self.name.clone(),
+                properties,
+            })
+    }
+}
+
+/// `properties` flipped across the plane parallel to `across`. `facing` and
+/// properties named after a face take the mirrored face, `rotation` is
+/// reflected about the flip axis, and [`FLIPPED_VALUES`] swap. `axis` is
+/// unchanged. `None` when a face property would land on a face the state has
+/// no property for.
+fn mirrored(
+    properties: &BTreeMap<String, String>,
+    across: Face,
+) -> Option<BTreeMap<String, String>> {
+    let mut out = properties.clone();
+    if let Some(face) = properties
+        .get(FACING_PROPERTY)
+        .and_then(|value| Face::from_name(value))
+    {
+        out.insert(
+            FACING_PROPERTY.to_owned(),
+            face.mirrored_across(across).name().to_owned(),
+        );
+    }
+    if let Some(step) = properties
+        .get(ROTATION_PROPERTY)
+        .and_then(|value| value.parse::<u8>().ok())
+    {
+        // Step 0 faces south and steps run clockwise from above, so an
+        // east-west flip negates the step and a north-south flip reflects
+        // it about the half turn.
+        let step = step % ROTATION_STEPS;
+        let step = match across {
+            Face::East | Face::West => ROTATION_STEPS - step,
+            Face::North | Face::South => ROTATION_STEPS + ROTATION_STEPS / 2 - step,
+            Face::Up | Face::Down => step,
+        };
+        out.insert(
+            ROTATION_PROPERTY.to_owned(),
+            (step % ROTATION_STEPS).to_string(),
+        );
+    }
+    for face in Face::ALL {
+        if let Some(value) = properties.get(face.name()) {
+            let target = face.mirrored_across(across).name();
+            if !properties.contains_key(target) {
+                return None;
+            }
+            out.insert(target.to_owned(), value.clone());
+        }
+    }
+    let axis = across.axis_name();
+    for (axes, property, a, b) in FLIPPED_VALUES {
+        if !axes.contains(&axis) {
+            continue;
+        }
+        let swapped = match properties.get(property).map(String::as_str) {
+            Some(value) if value == a => b,
+            Some(value) if value == b => a,
+            _ => continue,
+        };
+        out.insert(property.to_owned(), swapped.to_owned());
+    }
+    Some(out)
 }
 
 /// `properties` after `quarter_turns` quarter turns about `about`. `facing`
@@ -238,6 +312,167 @@ mod tests {
         assert_eq!(wall.rotated(Face::East), None);
         assert_eq!(
             wall.rotated(Face::Up),
+            Some(state(&[
+                ("up", "true"),
+                ("north", "none"),
+                ("south", "low")
+            ]))
+        );
+    }
+
+    #[test]
+    fn facing_on_the_flip_axis_reverses() {
+        for (across, from, to) in [
+            (Face::Up, "up", "down"),
+            (Face::Down, "down", "up"),
+            (Face::North, "north", "south"),
+            (Face::South, "north", "south"),
+            (Face::East, "west", "east"),
+        ] {
+            assert_eq!(
+                state(&[("facing", from)]).flipped(across),
+                Some(state(&[("facing", to)])),
+                "{from} across {across:?}"
+            );
+        }
+        assert_eq!(state(&[("facing", "north")]).flipped(Face::Up), None);
+        assert_eq!(state(&[("axis", "x")]).flipped(Face::East), None);
+        assert_eq!(state(&[]).flipped(Face::Up), None);
+    }
+
+    #[test]
+    fn flipping_twice_returns_to_the_start() {
+        let start = state(&[
+            ("facing", "north"),
+            ("half", "bottom"),
+            ("shape", "outer_left"),
+            ("rotation", "3"),
+            ("north", "true"),
+            ("east", "false"),
+            ("south", "false"),
+            ("west", "true"),
+        ]);
+        for across in Face::ALL {
+            let once = start.flipped(across).unwrap();
+            assert_eq!(once.flipped(across), Some(start.clone()), "{across:?}");
+        }
+    }
+
+    #[test]
+    fn vertical_flip_swaps_tops_and_bottoms() {
+        assert_eq!(
+            state(&[
+                ("facing", "east"),
+                ("half", "bottom"),
+                ("shape", "inner_left")
+            ])
+            .flipped(Face::Up),
+            Some(state(&[
+                ("facing", "east"),
+                ("half", "top"),
+                ("shape", "inner_left")
+            ]))
+        );
+        assert_eq!(
+            state(&[("type", "top")]).flipped(Face::Down),
+            Some(state(&[("type", "bottom")]))
+        );
+        assert_eq!(state(&[("type", "double")]).flipped(Face::Up), None);
+        assert_eq!(
+            state(&[("face", "ceiling"), ("facing", "north")]).flipped(Face::Up),
+            Some(state(&[("face", "floor"), ("facing", "north")]))
+        );
+        // A horizontal flip leaves them.
+        assert_eq!(state(&[("half", "top")]).flipped(Face::East), None);
+    }
+
+    #[test]
+    fn horizontal_flip_swaps_left_and_right() {
+        assert_eq!(
+            state(&[("facing", "north"), ("shape", "outer_left")]).flipped(Face::North),
+            Some(state(&[("facing", "south"), ("shape", "outer_right")]))
+        );
+        assert_eq!(
+            state(&[("facing", "north"), ("shape", "inner_right")]).flipped(Face::West),
+            Some(state(&[("facing", "north"), ("shape", "inner_left")]))
+        );
+        assert_eq!(
+            state(&[("facing", "north"), ("hinge", "left")]).flipped(Face::East),
+            Some(state(&[("facing", "north"), ("hinge", "right")]))
+        );
+        assert_eq!(
+            state(&[("type", "left")]).flipped(Face::South),
+            Some(state(&[("type", "right")]))
+        );
+        assert_eq!(state(&[("hinge", "left")]).flipped(Face::Up), None);
+    }
+
+    #[test]
+    fn rail_shapes_mirror_on_their_axis() {
+        assert_eq!(
+            state(&[("shape", "north_east")]).flipped(Face::East),
+            Some(state(&[("shape", "north_west")]))
+        );
+        assert_eq!(
+            state(&[("shape", "north_east")]).flipped(Face::North),
+            Some(state(&[("shape", "south_east")]))
+        );
+        assert_eq!(
+            state(&[("shape", "ascending_south")]).flipped(Face::South),
+            Some(state(&[("shape", "ascending_north")]))
+        );
+        assert_eq!(
+            state(&[("shape", "north_south")]).flipped(Face::North),
+            None
+        );
+        assert_eq!(
+            state(&[("shape", "ascending_east")]).flipped(Face::North),
+            None
+        );
+    }
+
+    #[test]
+    fn rotation_reflects_about_the_flip_axis() {
+        // 0 faces south, 4 west, 8 north, 12 east.
+        for (across, from, to) in [
+            (Face::East, "4", "12"),
+            (Face::West, "2", "14"),
+            (Face::North, "0", "8"),
+            (Face::South, "2", "6"),
+        ] {
+            assert_eq!(
+                state(&[("rotation", from)]).flipped(across),
+                Some(state(&[("rotation", to)])),
+                "{from} across {across:?}"
+            );
+        }
+        assert_eq!(state(&[("rotation", "0")]).flipped(Face::East), None);
+        assert_eq!(state(&[("rotation", "4")]).flipped(Face::North), None);
+        assert_eq!(state(&[("rotation", "5")]).flipped(Face::Up), None);
+    }
+
+    #[test]
+    fn side_properties_swap_across_the_flip() {
+        let fence = state(&[
+            ("north", "true"),
+            ("east", "true"),
+            ("south", "false"),
+            ("west", "false"),
+        ]);
+        assert_eq!(
+            fence.flipped(Face::East),
+            Some(state(&[
+                ("north", "true"),
+                ("east", "false"),
+                ("south", "false"),
+                ("west", "true"),
+            ]))
+        );
+        // A wall has no `down` for its `up` to move to.
+        let wall = state(&[("up", "true"), ("north", "low"), ("south", "none")]);
+        assert_eq!(wall.flipped(Face::Up), None);
+        assert_eq!(
+            wall.flipped(Face::South),
             Some(state(&[
                 ("up", "true"),
                 ("north", "none"),

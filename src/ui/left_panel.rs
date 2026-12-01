@@ -12,15 +12,18 @@ pub enum Tool {
     /// Moves the clicked block, and the row of blocks behind it, one cell
     /// away from the hit face.
     Push,
+    /// Mirrors the clicked block so the hit face and its opposite swap.
+    Flip,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 5] = [
+    pub const ALL: [Tool; 6] = [
         Tool::Place,
         Tool::Extend,
         Tool::Rotate,
         Tool::Variant,
         Tool::Push,
+        Tool::Flip,
     ];
 
     pub fn name(self) -> &'static str {
@@ -30,6 +33,7 @@ impl Tool {
             Tool::Rotate => "Rotate",
             Tool::Variant => "Variant",
             Tool::Push => "Push",
+            Tool::Flip => "Flip",
         }
     }
 
@@ -41,12 +45,13 @@ impl Tool {
             Tool::Rotate => "R",
             Tool::Variant => "V",
             Tool::Push => "T",
+            Tool::Flip => "F",
         }
     }
 
     /// Whether the tool acts on existing blocks only, so ignores the ground.
     pub fn targets_blocks_only(self) -> bool {
-        matches!(self, Tool::Rotate | Tool::Variant | Tool::Push)
+        matches!(self, Tool::Rotate | Tool::Variant | Tool::Push | Tool::Flip)
     }
 }
 

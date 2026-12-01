@@ -2,10 +2,13 @@ use std::path::PathBuf;
 
 use eframe::egui;
 
+use crate::constants::EXPORT_FILE_NAME;
+
 /// A File menu command the user picked a file for.
 pub enum Action {
     SetJar(PathBuf),
     ImportNbt(PathBuf),
+    ExportNbt(PathBuf),
 }
 
 /// Imports running in the background. Each disables its own menu entry and
@@ -32,6 +35,20 @@ pub fn show(ui: &mut egui::Ui, busy: Busy, needs_reimport: bool) -> Option<Actio
                     .pick_file()
                 {
                     action = Some(Action::ImportNbt(path));
+                }
+            }
+            if ui
+                .add_enabled(!busy.nbt, egui::Button::new("Export NBT"))
+                .clicked()
+            {
+                ui.close();
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Structure NBT", &["nbt"])
+                    .set_title("Export NBT")
+                    .set_file_name(EXPORT_FILE_NAME)
+                    .save_file()
+                {
+                    action = Some(Action::ExportNbt(path));
                 }
             }
             if ui

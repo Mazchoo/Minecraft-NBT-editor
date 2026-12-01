@@ -348,20 +348,21 @@ of the cell below. Blocks take priority from either side of the ground: the grou
 the ray reaches no block. The hit face is highlighted: `Config::HIGHLIGHT_COLOR` with the Place
 tool, `Config::HIGHLIGHT_FACING_COLOR` with the Extend tool, `Config::HIGHLIGHT_ROTATE_COLOR` with
 the Rotate tool, `Config::HIGHLIGHT_VARIANT_COLOR` with the Variant tool,
-`Config::HIGHLIGHT_PUSH_COLOR` with the Push tool. The Rotate, Variant and Push tools ignore the
-ground.
+`Config::HIGHLIGHT_PUSH_COLOR` with the Push tool, `Config::HIGHLIGHT_FLIP_COLOR` with the Flip
+tool. The Rotate, Variant, Push and Flip tools ignore the ground.
 
 *   **P** switches to the Place tool, **E** to the Extend tool, **R** to the Rotate tool, **V**
-    to the Variant tool and **T** to the Push tool. The hotbar shows the active tool at its left end. The keys are
-    ignored while a text field has keyboard focus.
+    to the Variant tool, **T** to the Push tool and **F** to the Flip tool. The hotbar shows the
+    active tool at its left end. The keys are ignored while a text field has keyboard focus.
 *   **Click** with Place or Extend places the selected block in the empty cell outside the
     highlighted face: in its current variant (6.5), or with the Extend tool, with `facing` also
     set to the hit face. With Place, a full block clicked onto the ground goes in the cell below
     the ground (`y = -1`) instead; any other block goes on top of it.
 *   **Click** with Rotate turns the highlighted block about the axis through the hit face (6.6).
-*   **Click** with Variant changes the highlighted block to its next variant (6.7).
+*   **Click** with Variant changes the highlighted block to its next variant (6.8).
 *   **Click** with Push moves the highlighted block one cell away from the hit face, together
     with the unbroken row of blocks behind it in that direction. Block states are unchanged.
+*   **Click** with Flip mirrors the highlighted block so the hit face and its opposite swap (6.7).
 *   **Right click** removes the highlighted block.
 
 ### 6.2. Undo
@@ -375,7 +376,8 @@ Each edit is a `Transaction`. `History` applies it, keeps the last `Config::undo
 | `PlaceBlockFacing` | `PlaceBlock` with `facing` set to the hit face | Same as `PlaceBlock` |
 | `RemoveBlock` | Remove the block in a cell | Put it back, if the cell is still empty |
 | `RotateBlock` | Replace a block's state with the turned one (6.6) | Restore the state, if the cell still holds the turned one |
-| `ChangeVariant` | Replace a block's properties with those of another variant (6.7) | Restore the state, if the cell still holds the changed one |
+| `ChangeVariant` | Replace a block's properties with those of another variant (6.8) | Restore the state, if the cell still holds the changed one |
+| `FlipBlock` | Replace a block's state with the flipped one (6.7) | Restore the state, if the cell still holds the flipped one |
 | `PushBlocks` | Move a block and the row behind it one cell away from the hit face | Move them back, if each still holds its pushed block and the emptied cell is still empty |
 
 ### 6.3. World Storage
@@ -384,20 +386,20 @@ The world mirrors the structure file:
 
 *   **Palette.** `Vec<BlockState { name, properties }>`, matching NBT `Name` and `Properties`.
     Names are namespaced; a picker stem without one gets `minecraft:`. The default state has no
-    properties. Entries are only appended, so indices are stable. Unused entries are dropped on
-    export.
+    properties. Entries are only appended, so indices are stable.
 *   **Blocks.** Cell → palette index (`state`).
 
 ### 6.4. Import
 
-**File → Import NBT** reads a structure `.nbt` file (gzipped or raw) with `fastnbt` and replaces
-the world with it.
+**File → Import NBT** reads a structure `.nbt` file (gzipped or raw) and replaces the world with
+it.
 
 *   `palette` is taken as written, so `state` indices match the file. A file with `palettes`
     instead uses its first variant.
 *   Each `blocks` entry sets its `pos` cell to its `state`. Cells of `minecraft:air`, `cave_air`
     and `void_air` are left empty.
-*   `size`, `entities`, `DataVersion` and block entity `nbt` are not read.
+*   The whole file is kept as an NBT tree (`src/nbt.rs`) for export (6.9): tags in file order,
+    list element types, strings as raw bytes. Writing the tree gives the bytes it was read from.
 *   The undo history is cleared and the camera frames the imported blocks.
 *   A file that fails to parse, a `pos` without three values, or a `state` outside the palette
     logs an error and leaves the world unchanged.
@@ -435,7 +437,30 @@ as seen looking at that face. Only the block's properties change:
     three-quarter turn. When none changes the state, nothing happens.
 *   The turned value is not checked against the block's blockstate file.
 
-### 6.7. Variant Cycling
+### 6.7. Flipping
+
+`BlockState::flipped(face)` mirrors a state across the plane through the block's centre parallel
+to `face`, so `face` and its opposite swap. Only the block's properties change:
+
+| Property | Flipped value |
+| --- | --- |
+| `facing` | reversed when on the flip axis |
+| `axis` | unchanged |
+| `rotation` | `16 - r` across `East`/`West`, `8 - r` (mod 16) across `North`/`South`, unchanged across `Up`/`Down` |
+| `north`, `east`, `south`, `west`, `up`, `down` | the two values on the flip axis swap |
+| `half`, slab `type` | `top` ↔ `bottom` across `Up`/`Down` |
+| `face`, `attachment` | `floor` ↔ `ceiling` across `Up`/`Down` |
+| `vertical_direction` | `up` ↔ `down` across `Up`/`Down` |
+| chest `type`, `hinge` | `left` ↔ `right` across a side |
+| stairs `shape` | `inner_left` ↔ `inner_right`, `outer_left` ↔ `outer_right` across a side |
+| rail `shape` | the direction on the flip axis reverses (`north_east` ↔ `north_west` across `East`) |
+
+*   The swapped values are `FLIPPED_VALUES` in `src/constants.rs`.
+*   A flip that would move a side value to a side the state has no property for is not possible.
+*   When the flip is not possible or changes nothing, nothing happens.
+*   The flipped value is not checked against the block's blockstate file.
+
+### 6.8. Variant Cycling
 
 `ModelLibrary::next_variant(name, properties)` gives the state after a placed block's in the
 block's list of states (6.5), wrapping from the last to the first.
@@ -445,13 +470,36 @@ block's list of states (6.5), wrapping from the last to the first.
 *   Properties the listed states do not name are kept.
 *   A block with one state does not change.
 
+### 6.9. Export
+
+**File → Export NBT** writes the world to a gzipped structure `.nbt` file. Importing a file and
+exporting it without edits gives a byte-identical file.
+
+*   The export starts from the imported file and replaces `size`, the palette and `blocks`. Every
+    other tag (`entities`, `DataVersion`, mod tags) and the order of the tags are the file's. A
+    world that was not imported starts from an empty structure with `DataVersion`
+    `EXPORT_DATA_VERSION` (3465, Minecraft 1.20.1).
+*   **Blocks.** The file's entries, in file order, for cells that still hold a block, each with
+    its current `state`; then the cells the file did not have, ordered by y, x, z. An entry of a
+    removed block is dropped. An air entry is kept until a block is placed in its cell.
+*   **Block entities.** An entry keeps its `nbt` while its cell holds a block of the same name. The
+    data belongs to the cell: a block moved to another cell is written without it.
+*   **Palette.** The file's entries, unchanged, then the states the editor added that a block
+    uses. A file with `palettes` gets the added states in each of them.
+*   **Size.** The file's `size`, enlarged to cover every block.
+*   **Positions.** Start at zero. Blocks below zero on an axis move the whole structure, entities
+    included, up that axis.
+*   **Compression.** gzip as Minecraft writes it: zlib level 6, no time or file name in the
+    header. `flate2` uses the C zlib backend for this.
+*   **Module:** `src/export/nbt.rs`.
+
 ---
 
 ## 7. Implementation Phases
 
 ### Phase 1: Core Data
 
-NBT parsing (`fastnbt`), texture and model caches, model resolution, world storage.
+NBT parsing, texture and model caches, model resolution, world storage.
 
 ### Phase 2: Rendering
 

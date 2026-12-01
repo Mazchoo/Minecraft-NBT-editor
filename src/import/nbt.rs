@@ -8,16 +8,21 @@ use std::path::Path;
 
 use flate2::read::GzDecoder;
 use glam::IVec3;
-use serde::Deserialize;
 
-use crate::constants::GZIP_MAGIC;
+use crate::constants::{
+    BLOCK_POS_TAG, BLOCK_STATE_TAG, GZIP_MAGIC, PALETTE_NAME_TAG, PALETTE_PROPERTIES_TAG,
+    STRUCTURE_BLOCKS_TAG, STRUCTURE_PALETTE_TAG, STRUCTURE_PALETTES_TAG,
+};
 use crate::custom_block_keys::CustomBlockKey;
+use crate::nbt::{Compound, Document, List, NbtError, Tag};
 use crate::world::{BlockState, World};
 
 #[derive(Debug)]
 pub enum StructureError {
     Io(io::Error),
-    Nbt(fastnbt::error::Error),
+    Nbt(NbtError),
+    /// A tag the structure needs is missing or of the wrong type.
+    InvalidTag(&'static str),
     /// A block's `pos` does not have exactly three coordinates.
     InvalidPos {
         block: usize,
@@ -36,6 +41,7 @@ impl fmt::Display for StructureError {
         match self {
             Self::Io(err) => write!(f, "{err}"),
             Self::Nbt(err) => write!(f, "not a structure NBT file: {err}"),
+            Self::InvalidTag(name) => write!(f, "tag `{name}` is missing or of the wrong type"),
             Self::InvalidPos { block, len } => {
                 write!(f, "block {block} has a pos of {len} values, expected 3")
             }
@@ -59,91 +65,153 @@ impl From<io::Error> for StructureError {
     }
 }
 
-impl From<fastnbt::error::Error> for StructureError {
-    fn from(err: fastnbt::error::Error) -> Self {
+impl From<NbtError> for StructureError {
+    fn from(err: NbtError) -> Self {
         Self::Nbt(err)
     }
 }
 
-/// The tags of a structure file that the world keeps. Everything else
-/// (`size`, `entities`, `DataVersion`, block entity `nbt`) is ignored.
-#[derive(Deserialize)]
-struct StructureFile {
-    #[serde(default)]
-    palette: Vec<PaletteEntry>,
-    /// Written instead of `palette` by structures with several random
-    /// variants. The first variant is used.
-    #[serde(default)]
-    palettes: Vec<Vec<PaletteEntry>>,
-    #[serde(default)]
-    blocks: Vec<StructureBlock>,
-}
-
-#[derive(Deserialize)]
-struct PaletteEntry {
-    #[serde(rename = "Name")]
-    name: String,
-    #[serde(rename = "Properties", default)]
-    properties: BTreeMap<String, String>,
-}
-
-#[derive(Deserialize)]
-struct StructureBlock {
-    pos: Vec<i32>,
-    state: i32,
+/// A structure file as read: the world built from it, and the whole file,
+/// which an export of that world starts from.
+pub struct Imported {
+    pub world: World,
+    pub document: Document,
 }
 
 /// Reads the structure file at `path`.
-pub fn load(path: &Path) -> Result<World, StructureError> {
+pub fn load(path: &Path) -> Result<Imported, StructureError> {
     from_bytes(&fs::read(path)?)
 }
 
 /// Parses a structure file, gzipped or not.
-pub fn from_bytes(bytes: &[u8]) -> Result<World, StructureError> {
-    let file: StructureFile = if bytes.starts_with(&GZIP_MAGIC) {
+pub fn from_bytes(bytes: &[u8]) -> Result<Imported, StructureError> {
+    let document = if bytes.starts_with(&GZIP_MAGIC) {
         let mut raw = Vec::new();
         GzDecoder::new(bytes).read_to_end(&mut raw)?;
-        fastnbt::from_bytes(&raw)?
+        Document::from_bytes(&raw)?
     } else {
-        fastnbt::from_bytes(bytes)?
+        Document::from_bytes(bytes)?
     };
 
-    let entries = if file.palette.is_empty() {
-        file.palettes.into_iter().next().unwrap_or_default()
-    } else {
-        file.palette
-    };
-    let palette: Vec<BlockState> = entries
-        .into_iter()
-        .map(|entry| BlockState {
-            name: entry.name,
-            properties: entry.properties,
-        })
-        .collect();
+    let palette: Vec<BlockState> = palette_entries(&document.root)?
+        .iter()
+        .map(block_state)
+        .collect::<Result<_, _>>()?;
 
-    let mut blocks = Vec::with_capacity(file.blocks.len());
-    for (index, block) in file.blocks.iter().enumerate() {
-        let &[x, y, z] = block.pos.as_slice() else {
-            return Err(StructureError::InvalidPos {
-                block: index,
-                len: block.pos.len(),
-            });
-        };
-        let state = usize::try_from(block.state)
-            .ok()
-            .filter(|&state| state < palette.len())
-            .ok_or(StructureError::InvalidState {
-                block: index,
-                state: block.state,
-                palette_len: palette.len(),
-            })?;
-        if CustomBlockKey::from_name(&palette[state].name).is_some_and(CustomBlockKey::is_air) {
-            continue;
+    let mut blocks = Vec::new();
+    for (index, entry) in block_entries(&document.root)?.iter().enumerate() {
+        let (cell, state) = read_block(index, entry, palette.len())?;
+        if !is_air(&palette[state]) {
+            blocks.push((cell, state as u32));
         }
-        blocks.push((IVec3::new(x, y, z), state as u32));
     }
 
-    Ok(World::from_structure(palette, blocks))
+    Ok(Imported {
+        world: World::from_structure(palette, blocks),
+        document,
+    })
+}
+
+/// Whether the structure writes `palettes` instead of `palette`.
+pub(crate) fn has_several_palettes(root: &Compound) -> Result<bool, StructureError> {
+    Ok(list(root, STRUCTURE_PALETTE_TAG)?.is_empty()
+        && !list(root, STRUCTURE_PALETTES_TAG)?.is_empty())
+}
+
+/// The palette `state` indices refer to: `palette`, or the first of
+/// `palettes` when that is written instead.
+pub(crate) fn palette_entries(root: &Compound) -> Result<&[Tag], StructureError> {
+    if !has_several_palettes(root)? {
+        return list(root, STRUCTURE_PALETTE_TAG);
+    }
+    list(root, STRUCTURE_PALETTES_TAG)?[0]
+        .as_list()
+        .map(List::items)
+        .ok_or(StructureError::InvalidTag(STRUCTURE_PALETTES_TAG))
+}
+
+/// The entries of `blocks`, in file order.
+pub(crate) fn block_entries(root: &Compound) -> Result<&[Tag], StructureError> {
+    list(root, STRUCTURE_BLOCKS_TAG)
+}
+
+/// The cell and palette index of entry `index` of `blocks`.
+pub(crate) fn read_block(
+    index: usize,
+    entry: &Tag,
+    palette_len: usize,
+) -> Result<(IVec3, usize), StructureError> {
+    let entry = entry
+        .as_compound()
+        .ok_or(StructureError::InvalidTag(STRUCTURE_BLOCKS_TAG))?;
+    let pos: Vec<i32> = entry
+        .get(BLOCK_POS_TAG)
+        .and_then(Tag::as_list)
+        .and_then(|pos| pos.items().iter().map(Tag::as_int).collect())
+        .ok_or(StructureError::InvalidTag(BLOCK_POS_TAG))?;
+    let &[x, y, z] = pos.as_slice() else {
+        return Err(StructureError::InvalidPos {
+            block: index,
+            len: pos.len(),
+        });
+    };
+    let state = entry
+        .get(BLOCK_STATE_TAG)
+        .and_then(Tag::as_int)
+        .ok_or(StructureError::InvalidTag(BLOCK_STATE_TAG))?;
+    let state = usize::try_from(state)
+        .ok()
+        .filter(|&state| state < palette_len)
+        .ok_or(StructureError::InvalidState {
+            block: index,
+            state,
+            palette_len,
+        })?;
+    Ok((IVec3::new(x, y, z), state))
+}
+
+/// Whether cells of `state` are left empty in the world.
+pub(crate) fn is_air(state: &BlockState) -> bool {
+    CustomBlockKey::from_name(&state.name).is_some_and(CustomBlockKey::is_air)
+}
+
+/// The items of the list called `name`. A structure without it has none.
+fn list<'a>(root: &'a Compound, name: &'static str) -> Result<&'a [Tag], StructureError> {
+    match root.get(name) {
+        None => Ok(&[]),
+        Some(Tag::List(list)) => Ok(list.items()),
+        Some(_) => Err(StructureError::InvalidTag(name)),
+    }
+}
+
+fn block_state(entry: &Tag) -> Result<BlockState, StructureError> {
+    let entry = entry
+        .as_compound()
+        .ok_or(StructureError::InvalidTag(STRUCTURE_PALETTE_TAG))?;
+    let name = entry
+        .get(PALETTE_NAME_TAG)
+        .and_then(Tag::as_text)
+        .ok_or(StructureError::InvalidTag(PALETTE_NAME_TAG))?
+        .to_str()
+        .into_owned();
+    let properties = match entry.get(PALETTE_PROPERTIES_TAG) {
+        None => BTreeMap::new(),
+        Some(properties) => properties
+            .as_compound()
+            .and_then(|properties| {
+                properties
+                    .iter()
+                    .map(|(name, value)| {
+                        Some((
+                            name.to_str().into_owned(),
+                            value.as_text()?.to_str().into_owned(),
+                        ))
+                    })
+                    .collect()
+            })
+            .ok_or(StructureError::InvalidTag(PALETTE_PROPERTIES_TAG))?,
+    };
+    Ok(BlockState { name, properties })
 }
 
 #[cfg(test)]
@@ -155,6 +223,10 @@ mod tests {
     use flate2::write::GzEncoder;
 
     use super::*;
+
+    fn from_bytes(bytes: &[u8]) -> Result<World, StructureError> {
+        super::from_bytes(bytes).map(|imported| imported.world)
+    }
 
     fn gzip(bytes: &[u8]) -> Vec<u8> {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());

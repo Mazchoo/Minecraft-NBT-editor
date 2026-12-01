@@ -58,6 +58,31 @@ pub const ROTATION_STEPS: u8 = 16;
 /// Blockstate property naming which half of a double chest a block is.
 pub const CHEST_TYPE_PROPERTY: &str = "type";
 
+/// Blockstate property naming which half of its cell a slab fills.
+pub const SLAB_TYPE_PROPERTY: &str = "type";
+
+/// Blockstate values a flip swaps besides directions and sides: the axes
+/// (`x`, `y`, `z`) whose flip swaps them, the property and its two values.
+/// A vertical flip swaps tops and bottoms; a horizontal one swaps left and
+/// right, and the rail shapes that mirror on that axis.
+pub const FLIPPED_VALUES: [(&[&str], &str, &str, &str); 15] = [
+    (&["y"], "half", "top", "bottom"),
+    (&["y"], SLAB_TYPE_PROPERTY, "top", "bottom"),
+    (&["y"], "face", "floor", "ceiling"),
+    (&["y"], "attachment", "floor", "ceiling"),
+    (&["y"], "vertical_direction", "up", "down"),
+    (&["x", "z"], CHEST_TYPE_PROPERTY, "left", "right"),
+    (&["x", "z"], "hinge", "left", "right"),
+    (&["x", "z"], "shape", "inner_left", "inner_right"),
+    (&["x", "z"], "shape", "outer_left", "outer_right"),
+    (&["x"], "shape", "ascending_east", "ascending_west"),
+    (&["x"], "shape", "north_east", "north_west"),
+    (&["x"], "shape", "south_east", "south_west"),
+    (&["z"], "shape", "ascending_north", "ascending_south"),
+    (&["z"], "shape", "north_east", "south_east"),
+    (&["z"], "shape", "north_west", "south_west"),
+];
+
 /// Side length, in texels, of the layout chest atlases are drawn on. A larger
 /// atlas is the same layout scaled up.
 pub const CHEST_ATLAS_SIZE: u32 = 64;
@@ -219,3 +244,53 @@ pub const STEM_TINTS: [[u8; 4]; 8] = [
 
 /// First two bytes of a gzip stream. Structure files are normally gzipped.
 pub const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+
+/// Deepest nesting of tags read from an NBT file, as in Minecraft.
+pub const NBT_MAX_DEPTH: usize = 512;
+
+/// Structure file tag: the structure's extent on each axis.
+pub const STRUCTURE_SIZE_TAG: &str = "size";
+
+/// Structure file tag: the block states `blocks` refer to.
+pub const STRUCTURE_PALETTE_TAG: &str = "palette";
+
+/// Structure file tag: several palettes, written instead of `palette` by
+/// structures with random variants.
+pub const STRUCTURE_PALETTES_TAG: &str = "palettes";
+
+/// Structure file tag: the placed blocks.
+pub const STRUCTURE_BLOCKS_TAG: &str = "blocks";
+
+/// Structure file tag: the entities.
+pub const STRUCTURE_ENTITIES_TAG: &str = "entities";
+
+/// Structure file tag: the Minecraft data version the file was saved by.
+pub const STRUCTURE_DATA_VERSION_TAG: &str = "DataVersion";
+
+/// Palette entry tag: the namespaced block id.
+pub const PALETTE_NAME_TAG: &str = "Name";
+
+/// Palette entry tag: the blockstate properties.
+pub const PALETTE_PROPERTIES_TAG: &str = "Properties";
+
+/// Block tag: the cell, as three integers.
+pub const BLOCK_POS_TAG: &str = "pos";
+
+/// Block tag: the index of the block's palette entry.
+pub const BLOCK_STATE_TAG: &str = "state";
+
+/// Block tag: the block entity's data.
+pub const BLOCK_ENTITY_TAG: &str = "nbt";
+
+/// Entity tag: the exact position, as three doubles.
+pub const ENTITY_POS_TAG: &str = "pos";
+
+/// Entity tag: the cell, as three integers.
+pub const ENTITY_BLOCK_POS_TAG: &str = "blockPos";
+
+/// `DataVersion` written for a structure that was not imported from a file:
+/// Minecraft 1.20.1.
+pub const EXPORT_DATA_VERSION: i32 = 3465;
+
+/// File name suggested when exporting a structure.
+pub const EXPORT_FILE_NAME: &str = "structure.nbt";
