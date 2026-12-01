@@ -347,11 +347,12 @@ The cursor ray hits the nearest block face, or the ground plane (`y = 0`), treat
 of the cell below. Blocks take priority from either side of the ground: the ground is hit only when
 the ray reaches no block. The hit face is highlighted: `Config::HIGHLIGHT_COLOR` with the Place
 tool, `Config::HIGHLIGHT_FACING_COLOR` with the Extend tool, `Config::HIGHLIGHT_ROTATE_COLOR` with
-the Rotate tool, `Config::HIGHLIGHT_VARIANT_COLOR` with the Variant tool. The Rotate and Variant
-tools ignore the ground.
+the Rotate tool, `Config::HIGHLIGHT_VARIANT_COLOR` with the Variant tool,
+`Config::HIGHLIGHT_PUSH_COLOR` with the Push tool. The Rotate, Variant and Push tools ignore the
+ground.
 
-*   **P** switches to the Place tool, **E** to the Extend tool, **R** to the Rotate tool and
-    **V** to the Variant tool. The hotbar shows the active tool at its left end. The keys are
+*   **P** switches to the Place tool, **E** to the Extend tool, **R** to the Rotate tool, **V**
+    to the Variant tool and **T** to the Push tool. The hotbar shows the active tool at its left end. The keys are
     ignored while a text field has keyboard focus.
 *   **Click** with Place or Extend places the selected block in the empty cell outside the
     highlighted face: in its current variant (6.5), or with the Extend tool, with `facing` also
@@ -359,6 +360,8 @@ tools ignore the ground.
     the ground (`y = -1`) instead; any other block goes on top of it.
 *   **Click** with Rotate turns the highlighted block about the axis through the hit face (6.6).
 *   **Click** with Variant changes the highlighted block to its next variant (6.7).
+*   **Click** with Push moves the highlighted block one cell away from the hit face, together
+    with the unbroken row of blocks behind it in that direction. Block states are unchanged.
 *   **Right click** removes the highlighted block.
 
 ### 6.2. Undo
@@ -373,6 +376,7 @@ Each edit is a `Transaction`. `History` applies it, keeps the last `Config::undo
 | `RemoveBlock` | Remove the block in a cell | Put it back, if the cell is still empty |
 | `RotateBlock` | Replace a block's state with the turned one (6.6) | Restore the state, if the cell still holds the turned one |
 | `ChangeVariant` | Replace a block's properties with those of another variant (6.7) | Restore the state, if the cell still holds the changed one |
+| `PushBlocks` | Move a block and the row behind it one cell away from the hit face | Move them back, if each still holds its pushed block and the emptied cell is still empty |
 
 ### 6.3. World Storage
 
@@ -484,8 +488,6 @@ There are also layers to classify blocks and entities and determine individual b
 
 ## Open Issues
 
-- Full block should be placed below highlighted face (if there is space) else on top
-- T will push the current block forward
 - G will duplicate the current selected block
 - Current selected tool should be shown with symbol
 - Grid should extend based on placed blocks

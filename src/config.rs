@@ -55,6 +55,10 @@ impl Config {
     /// would change to its next variant.
     pub const HIGHLIGHT_VARIANT_COLOR: [f32; 4] = [0.4, 1.0, 0.45, 0.45];
 
+    /// RGBA colour of the overlay on the block face a click with the Push
+    /// tool would push the block away from.
+    pub const HIGHLIGHT_PUSH_COLOR: [f32; 4] = [1.0, 0.55, 0.15, 0.45];
+
     /// Distance, in blocks, the placement overlay floats above the face it
     /// marks. The overlay is coplanar with that face, so without a small gap
     /// the two fight over the depth buffer and the overlay flickers.

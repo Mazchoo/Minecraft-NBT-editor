@@ -14,7 +14,7 @@ use crate::models::Block;
 use crate::rendering::{self, Highlight, Scene, SceneMesh};
 use crate::textures::TextureLibrary;
 use crate::transactions::{
-    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, RemoveBlock, RotateBlock,
+    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PushBlocks, RemoveBlock, RotateBlock,
 };
 use crate::ui::left_panel::Tool;
 use crate::world::{BlockState, World};
@@ -84,8 +84,8 @@ impl Viewport {
                 .view_face(target.face_centre(), target.face.offset().as_vec3());
         }
 
-        // The Rotate and Variant tools act on blocks only, so they ignore
-        // the ground.
+        // The Rotate, Variant and Push tools act on blocks only, so they
+        // ignore the ground.
         let hit = placement_hit(&self.camera, &response, rect, aspect, world)
             .filter(|hit| !tool.targets_blocks_only() || world.is_occupied(hit.cell));
 
@@ -101,6 +101,9 @@ impl Viewport {
             match (tool, selected_state.cloned()) {
                 (Tool::Rotate, _) => {
                     history.execute(world, RotateBlock::new(hit.cell, hit.face));
+                }
+                (Tool::Push, _) => {
+                    history.execute(world, PushBlocks::new(hit.cell, hit.face));
                 }
                 (Tool::Variant, _) => {
                     let next = world
@@ -156,6 +159,7 @@ impl Viewport {
                         Tool::Extend => Config::HIGHLIGHT_FACING_COLOR,
                         Tool::Rotate => Config::HIGHLIGHT_ROTATE_COLOR,
                         Tool::Variant => Config::HIGHLIGHT_VARIANT_COLOR,
+                        Tool::Push => Config::HIGHLIGHT_PUSH_COLOR,
                     },
                 }),
             },

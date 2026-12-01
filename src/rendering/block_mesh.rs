@@ -627,7 +627,15 @@ mod tests {
         // projects to; under uvlock that must still hold after rotation.
         for face in Face::ALL {
             let (u_axis, v_axis) = uv_axes(face);
-            for (x, y) in [(0, 0), (90, 0), (180, 0), (270, 0), (0, 90), (0, 270), (180, 90)] {
+            for (x, y) in [
+                (0, 0),
+                (90, 0),
+                (180, 0),
+                (270, 0),
+                (0, 90),
+                (0, 270),
+                (180, 90),
+            ] {
                 let state = StateRotation::new(x, y);
                 let world_face = face.after_geometry_rotation(state);
                 let (u_world, v_world) = uv_axes(world_face);

@@ -238,7 +238,11 @@ mod tests {
         assert_eq!(wall.rotated(Face::East), None);
         assert_eq!(
             wall.rotated(Face::Up),
-            Some(state(&[("up", "true"), ("north", "none"), ("south", "low")]))
+            Some(state(&[
+                ("up", "true"),
+                ("north", "none"),
+                ("south", "low")
+            ]))
         );
     }
 }

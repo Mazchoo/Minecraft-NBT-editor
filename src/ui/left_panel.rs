@@ -9,10 +9,19 @@ pub enum Tool {
     Rotate,
     /// Changes the clicked block to its next variant.
     Variant,
+    /// Moves the clicked block, and the row of blocks behind it, one cell
+    /// away from the hit face.
+    Push,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 4] = [Tool::Place, Tool::Extend, Tool::Rotate, Tool::Variant];
+    pub const ALL: [Tool; 5] = [
+        Tool::Place,
+        Tool::Extend,
+        Tool::Rotate,
+        Tool::Variant,
+        Tool::Push,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -20,6 +29,7 @@ impl Tool {
             Tool::Extend => "Extend",
             Tool::Rotate => "Rotate",
             Tool::Variant => "Variant",
+            Tool::Push => "Push",
         }
     }
 
@@ -30,12 +40,13 @@ impl Tool {
             Tool::Extend => "E",
             Tool::Rotate => "R",
             Tool::Variant => "V",
+            Tool::Push => "T",
         }
     }
 
     /// Whether the tool acts on existing blocks only, so ignores the ground.
     pub fn targets_blocks_only(self) -> bool {
-        matches!(self, Tool::Rotate | Tool::Variant)
+        matches!(self, Tool::Rotate | Tool::Variant | Tool::Push)
     }
 }
 

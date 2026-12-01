@@ -117,10 +117,7 @@ mod tests {
         world.place(IVec3::ZERO, &start);
         let mut seen = vec![snapshot(&world)];
         for _ in 0..4 {
-            assert!(history.execute(
-                &mut world,
-                RotateBlock::new(IVec3::ZERO, Face::Up)
-            ));
+            assert!(history.execute(&mut world, RotateBlock::new(IVec3::ZERO, Face::Up)));
             seen.push(snapshot(&world));
         }
         assert_eq!(world.get(IVec3::ZERO), Some(&start));
