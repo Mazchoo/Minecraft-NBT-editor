@@ -2,6 +2,8 @@ use eframe::egui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
+    /// Places the selected block against the hit face, oriented to it when
+    /// one of its variants can be.
     Place,
     /// Places like [`Tool::Place`], with `facing` set to the hit face.
     Extend,
@@ -14,16 +16,19 @@ pub enum Tool {
     Push,
     /// Mirrors the clicked block so the hit face and its opposite swap.
     Flip,
+    /// Copies the clicked block into the cell outside the hit face.
+    Duplicate,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 6] = [
+    pub const ALL: [Tool; 7] = [
         Tool::Place,
         Tool::Extend,
         Tool::Rotate,
         Tool::Variant,
         Tool::Push,
         Tool::Flip,
+        Tool::Duplicate,
     ];
 
     pub fn name(self) -> &'static str {
@@ -34,6 +39,7 @@ impl Tool {
             Tool::Variant => "Variant",
             Tool::Push => "Push",
             Tool::Flip => "Flip",
+            Tool::Duplicate => "Duplicate",
         }
     }
 
@@ -46,12 +52,16 @@ impl Tool {
             Tool::Variant => "V",
             Tool::Push => "T",
             Tool::Flip => "F",
+            Tool::Duplicate => "G",
         }
     }
 
     /// Whether the tool acts on existing blocks only, so ignores the ground.
     pub fn targets_blocks_only(self) -> bool {
-        matches!(self, Tool::Rotate | Tool::Variant | Tool::Push | Tool::Flip)
+        matches!(
+            self,
+            Tool::Rotate | Tool::Variant | Tool::Push | Tool::Flip | Tool::Duplicate
+        )
     }
 }
 

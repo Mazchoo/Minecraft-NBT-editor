@@ -349,20 +349,27 @@ the ray reaches no block. The hit face is highlighted: `Config::HIGHLIGHT_COLOR`
 tool, `Config::HIGHLIGHT_FACING_COLOR` with the Extend tool, `Config::HIGHLIGHT_ROTATE_COLOR` with
 the Rotate tool, `Config::HIGHLIGHT_VARIANT_COLOR` with the Variant tool,
 `Config::HIGHLIGHT_PUSH_COLOR` with the Push tool, `Config::HIGHLIGHT_FLIP_COLOR` with the Flip
-tool. The Rotate, Variant, Push and Flip tools ignore the ground.
+tool, `Config::HIGHLIGHT_DUPLICATE_COLOR` with the Duplicate tool. The Rotate, Variant, Push, Flip
+and Duplicate tools ignore the ground.
 
 *   **P** switches to the Place tool, **E** to the Extend tool, **R** to the Rotate tool, **V**
-    to the Variant tool, **T** to the Push tool and **F** to the Flip tool. The hotbar shows the
-    active tool at its left end. The keys are ignored while a text field has keyboard focus.
+    to the Variant tool, **T** to the Push tool, **F** to the Flip tool and **G** to the Duplicate
+    tool. The hotbar shows the active tool at its left end. The keys are ignored while a text field
+    has keyboard focus.
 *   **Click** with Place or Extend places the selected block in the empty cell outside the
-    highlighted face: in its current variant (6.5), or with the Extend tool, with `facing` also
-    set to the hit face. With Place, a full block clicked onto the ground goes in the cell below
-    the ground (`y = -1`) instead; any other block goes on top of it.
+    highlighted face, in its current variant (6.5). With Place, the block rests against the hit
+    face when one of its variants can: `axis` is set to the axis through the face, or, for a block
+    whose variants do not name `axis`, `facing` is set to the face; otherwise the variant is kept.
+    With Extend, `facing` is set to the hit face regardless. With Place, a full block clicked onto
+    the ground goes in the cell below the ground (`y = -1`) instead; any other block goes on top of
+    it.
 *   **Click** with Rotate turns the highlighted block about the axis through the hit face (6.6).
 *   **Click** with Variant changes the highlighted block to its next variant (6.8).
 *   **Click** with Push moves the highlighted block one cell away from the hit face, together
     with the unbroken row of blocks behind it in that direction. Block states are unchanged.
 *   **Click** with Flip mirrors the highlighted block so the hit face and its opposite swap (6.7).
+*   **Click** with Duplicate places a copy of the highlighted block, in the same state, in the
+    empty cell outside the highlighted face. It is a `PlaceBlock`.
 *   **Right click** removes the highlighted block.
 
 ### 6.2. Undo

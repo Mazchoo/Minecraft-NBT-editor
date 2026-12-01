@@ -11,6 +11,7 @@ use crate::constants::{AXIS_PROPERTY, FACING_PROPERTY};
 use crate::custom_block_keys::CustomBlockKey;
 use crate::import::jar::JarError;
 use crate::import::jar::models::import_into_cache;
+use crate::models::Face;
 
 use super::block_definition::{AppliedModel, BlockDefinition};
 use super::block_model::BlockModel;
@@ -305,6 +306,38 @@ impl ModelLibrary {
                 .map(|(name, value)| (name.clone(), value.clone())),
         );
         (out != *properties).then_some(out)
+    }
+
+    /// `properties` turned so block `name` rests against `face` of the block
+    /// it is placed on: `axis` set to the axis through `face`, or, for a
+    /// block whose [`Self::variants`] do not name `axis`, `facing` set to
+    /// `face`. `None` when no variant has that value, so the block cannot
+    /// rest that way.
+    pub fn placed_against(
+        &self,
+        name: &str,
+        properties: &BTreeMap<String, String>,
+        face: Face,
+    ) -> Option<BTreeMap<String, String>> {
+        let (variants, _) = self.variants(&asset_stem(name));
+        let names = |property: &str| {
+            variants
+                .iter()
+                .any(|variant| variant.contains_key(property))
+        };
+        let (property, value) = if names(AXIS_PROPERTY) {
+            (AXIS_PROPERTY, face.axis_name())
+        } else {
+            (FACING_PROPERTY, face.name())
+        };
+        variants
+            .iter()
+            .any(|variant| variant.get(property).map(String::as_str) == Some(value))
+            .then(|| {
+                let mut out = properties.clone();
+                out.insert(property.to_owned(), value.to_owned());
+                out
+            })
     }
 
     pub fn len(&self) -> usize {
@@ -1078,6 +1111,34 @@ mod tests {
         // A block with a single state has no next one.
         assert_eq!(
             library.next_variant("minecraft:unknown", &BTreeMap::new()),
+            None
+        );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn placed_against_sets_a_listed_orientation_only() {
+        let dir = temp_dir("model-library-placed-against");
+        write_model_cache(&dir);
+        write_definitions(&dir);
+        let library = ModelLibrary::from_cache_dir(&dir);
+
+        let mut waterlogged = props("axis", "y");
+        waterlogged.insert("waterlogged".to_owned(), "true".to_owned());
+        let mut expected = props("axis", "x");
+        expected.insert("waterlogged".to_owned(), "true".to_owned());
+        assert_eq!(
+            library.placed_against("minecraft:pebble", &waterlogged, Face::West),
+            Some(expected)
+        );
+        // No variant lies along `z`.
+        assert_eq!(
+            library.placed_against("minecraft:pebble", &props("axis", "y"), Face::North),
+            None
+        );
+        // A block with no `axis` or `facing` variants keeps its state.
+        assert_eq!(
+            library.placed_against("minecraft:pair", &props("on", "true"), Face::East),
             None
         );
         fs::remove_dir_all(dir).ok();

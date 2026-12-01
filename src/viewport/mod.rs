@@ -85,8 +85,8 @@ impl Viewport {
                 .view_face(target.face_centre(), target.face.offset().as_vec3());
         }
 
-        // The Rotate, Variant, Push and Flip tools act on blocks only, so
-        // they ignore the ground.
+        // The Rotate, Variant, Push, Flip and Duplicate tools act on blocks
+        // only, so they ignore the ground.
         let hit = placement_hit(&self.camera, &response, rect, aspect, world)
             .filter(|hit| !tool.targets_blocks_only() || world.is_occupied(hit.cell));
 
@@ -109,6 +109,11 @@ impl Viewport {
                 (Tool::Flip, _) => {
                     history.execute(world, FlipBlock::new(hit.cell, hit.face));
                 }
+                (Tool::Duplicate, _) => {
+                    if let Some(state) = world.get(hit.cell).cloned() {
+                        history.execute(world, PlaceBlock::new(hit.placement_cell(), state));
+                    }
+                }
                 (Tool::Variant, _) => {
                     let next = world
                         .get(hit.cell)
@@ -117,7 +122,14 @@ impl Viewport {
                         history.execute(world, ChangeVariant::new(hit.cell, properties));
                     }
                 }
-                (Tool::Place, Some(state)) => {
+                (Tool::Place, Some(mut state)) => {
+                    // The block rests against the clicked face when one of
+                    // its states can.
+                    if let Some(properties) =
+                        models.placed_against(&state.name, &state.properties, hit.face)
+                    {
+                        state.properties = properties;
+                    }
                     // A full block clicked onto the ground sinks into the
                     // virtual cell below it, level with the ground.
                     let on_ground = !world.is_occupied(hit.cell);
@@ -165,6 +177,7 @@ impl Viewport {
                         Tool::Variant => Config::HIGHLIGHT_VARIANT_COLOR,
                         Tool::Push => Config::HIGHLIGHT_PUSH_COLOR,
                         Tool::Flip => Config::HIGHLIGHT_FLIP_COLOR,
+                        Tool::Duplicate => Config::HIGHLIGHT_DUPLICATE_COLOR,
                     },
                 }),
             },
