@@ -32,13 +32,20 @@ pub fn handle_input(
         }
 
         // WASD: pan the camera focus in its horizontal plane.
-        let (dt, keys) = ui.input(|i| (i.stable_dt.min(0.1), i.keys_down.clone()));
-        let mut pan = Vec2::ZERO;
+        // Space/Shift: move it up/down.
+        let (dt, keys, shift) = ui.input(|i| {
+            (
+                i.stable_dt.min(0.1),
+                i.keys_down.clone(),
+                i.modifiers.shift,
+            )
+        });
+        let mut pan = Vec3::ZERO;
         if keys.contains(&egui::Key::W) {
-            pan.y += 1.0;
+            pan.z += 1.0;
         }
         if keys.contains(&egui::Key::S) {
-            pan.y -= 1.0;
+            pan.z -= 1.0;
         }
         if keys.contains(&egui::Key::D) {
             pan.x += 1.0;
@@ -46,7 +53,13 @@ pub fn handle_input(
         if keys.contains(&egui::Key::A) {
             pan.x -= 1.0;
         }
-        if pan != Vec2::ZERO {
+        if keys.contains(&egui::Key::Space) {
+            pan.y += 1.0;
+        }
+        if shift {
+            pan.y -= 1.0;
+        }
+        if pan != Vec3::ZERO {
             camera.pan(pan, dt);
             // Keep animating while keys are held.
             ui.ctx().request_repaint();

@@ -357,17 +357,15 @@ and Duplicate tools ignore the ground.
     tool. The hotbar shows the active tool at its left end. The keys are ignored while a text field
     has keyboard focus.
 *   **Click** with Place or Extend places the selected block in the empty cell outside the
-    highlighted face, in its current variant (6.5). With Place, the block rests against the hit
-    face when one of its variants can: `axis` is set to the axis through the face, or, for a block
-    whose variants do not name `axis`, `facing` is set to the face; otherwise the variant is kept.
-    With Extend, `facing` is set to the hit face regardless. With Place, a full block clicked onto
-    the ground goes in the cell below the ground (`y = -1`) instead; any other block goes on top of
-    it.
+    highlighted face: in its current variant (6.5), or with the Extend tool, with `facing` also
+    set to the hit face. With Place, a full block clicked onto the ground goes in the cell below
+    the ground (`y = -1`) instead; any other block goes on top of it.
 *   **Click** with Rotate turns the highlighted block about the axis through the hit face (6.6).
 *   **Click** with Variant changes the highlighted block to its next variant (6.8).
 *   **Click** with Push moves the highlighted block one cell away from the hit face, together
     with the unbroken row of blocks behind it in that direction. Block states are unchanged.
-*   **Click** with Flip mirrors the highlighted block so the hit face and its opposite swap (6.7).
+*   **Click** with Flip places a mirror image of the highlighted block, across the hit face, in the
+    empty cell outside it (6.7). The original is unchanged. It is a `PlaceBlock`.
 *   **Click** with Duplicate places a copy of the highlighted block, in the same state, in the
     empty cell outside the highlighted face. It is a `PlaceBlock`.
 *   **Right click** removes the highlighted block.
@@ -384,7 +382,6 @@ Each edit is a `Transaction`. `History` applies it, keeps the last `Config::undo
 | `RemoveBlock` | Remove the block in a cell | Put it back, if the cell is still empty |
 | `RotateBlock` | Replace a block's state with the turned one (6.6) | Restore the state, if the cell still holds the turned one |
 | `ChangeVariant` | Replace a block's properties with those of another variant (6.8) | Restore the state, if the cell still holds the changed one |
-| `FlipBlock` | Replace a block's state with the flipped one (6.7) | Restore the state, if the cell still holds the flipped one |
 | `PushBlocks` | Move a block and the row behind it one cell away from the hit face | Move them back, if each still holds its pushed block and the emptied cell is still empty |
 
 ### 6.3. World Storage
@@ -464,7 +461,7 @@ to `face`, so `face` and its opposite swap. Only the block's properties change:
 
 *   The swapped values are `FLIPPED_VALUES` in `src/constants.rs`.
 *   A flip that would move a side value to a side the state has no property for is not possible.
-*   When the flip is not possible or changes nothing, nothing happens.
+*   When the flip is not possible or changes nothing, the Flip tool places an unchanged copy.
 *   The flipped value is not checked against the block's blockstate file.
 
 ### 6.8. Variant Cycling

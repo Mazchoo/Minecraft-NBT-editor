@@ -64,7 +64,7 @@ impl Config {
     pub const HIGHLIGHT_PUSH_COLOR: [f32; 4] = [1.0, 0.55, 0.15, 0.45];
 
     /// RGBA colour of the overlay on the block face a click with the Flip
-    /// tool would mirror the block across.
+    /// tool would place the block's mirror image across.
     pub const HIGHLIGHT_FLIP_COLOR: [f32; 4] = [0.6, 0.45, 1.0, 0.45];
 
     /// RGBA colour of the overlay on the block face a click with the

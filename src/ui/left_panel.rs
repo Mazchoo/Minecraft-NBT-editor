@@ -14,7 +14,8 @@ pub enum Tool {
     /// Moves the clicked block, and the row of blocks behind it, one cell
     /// away from the hit face.
     Push,
-    /// Mirrors the clicked block so the hit face and its opposite swap.
+    /// Places a mirror image of the clicked block, across the hit face, in
+    /// the cell outside it.
     Flip,
     /// Copies the clicked block into the cell outside the hit face.
     Duplicate,

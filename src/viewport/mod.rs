@@ -14,8 +14,7 @@ use crate::models::Block;
 use crate::rendering::{self, Highlight, Scene, SceneMesh};
 use crate::textures::TextureLibrary;
 use crate::transactions::{
-    ChangeVariant, FlipBlock, History, PlaceBlock, PlaceBlockFacing, PushBlocks, RemoveBlock,
-    RotateBlock,
+    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PushBlocks, RemoveBlock, RotateBlock,
 };
 use crate::ui::left_panel::Tool;
 use crate::world::{BlockState, World};
@@ -107,7 +106,13 @@ impl Viewport {
                     history.execute(world, PushBlocks::new(hit.cell, hit.face));
                 }
                 (Tool::Flip, _) => {
-                    history.execute(world, FlipBlock::new(hit.cell, hit.face));
+                    // The copy is the block's mirror image across the hit
+                    // face; a block whose state cannot express the mirror is
+                    // copied unchanged.
+                    if let Some(state) = world.get(hit.cell).cloned() {
+                        let mirrored = state.flipped(hit.face).unwrap_or(state);
+                        history.execute(world, PlaceBlock::new(hit.placement_cell(), mirrored));
+                    }
                 }
                 (Tool::Duplicate, _) => {
                     if let Some(state) = world.get(hit.cell).cloned() {
@@ -122,14 +127,7 @@ impl Viewport {
                         history.execute(world, ChangeVariant::new(hit.cell, properties));
                     }
                 }
-                (Tool::Place, Some(mut state)) => {
-                    // The block rests against the clicked face when one of
-                    // its states can.
-                    if let Some(properties) =
-                        models.placed_against(&state.name, &state.properties, hit.face)
-                    {
-                        state.properties = properties;
-                    }
+                (Tool::Place, Some(state)) => {
                     // A full block clicked onto the ground sinks into the
                     // virtual cell below it, level with the ground.
                     let on_ground = !world.is_occupied(hit.cell);

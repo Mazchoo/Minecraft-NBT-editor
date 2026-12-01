@@ -130,9 +130,10 @@ impl Camera {
         self.set_eye(pivot - self.view_ray(cursor_ndc, aspect) * depth);
     }
 
-    /// Pan the focus point in the camera's horizontal plane.
-    /// `input.x` is right/left (D/A), `input.y` is forward/back (W/S).
-    pub fn pan(&mut self, input: Vec2, dt: f32) {
+    /// Pan the focus point: horizontally relative to the view, vertically
+    /// along world Y. `input.x` is right/left (D/A), `input.y` is up/down
+    /// (Space/Shift), `input.z` is forward/back (W/S).
+    pub fn pan(&mut self, input: Vec3, dt: f32) {
         let f = self.forward();
         let mut flat = Vec3::new(f.x, 0.0, f.z);
         if flat.length_squared() < 1e-6 {
@@ -142,7 +143,8 @@ impl Camera {
         let forward_flat = flat.normalize();
         let right = forward_flat.cross(Vec3::Y).normalize();
 
-        let direction = (forward_flat * input.y + right * input.x).normalize_or_zero();
+        let direction =
+            (forward_flat * input.z + right * input.x + Vec3::Y * input.y).normalize_or_zero();
         self.focus += direction * Config::PAN_SPEED * dt;
     }
 }
