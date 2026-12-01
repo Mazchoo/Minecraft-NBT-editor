@@ -1,15 +1,7 @@
-use std::ops::RangeInclusive;
-
-use glam::IVec3;
+use glam::IVec2;
 
 use crate::config::Config;
-
-/// Inclusive display bounds in block coordinates. Default empty selection is the origin.
-pub type Bounds = RangeInclusive<IVec3>;
-
-pub fn default_bounds() -> Bounds {
-    IVec3::ZERO..=IVec3::ZERO
-}
+use crate::world::GridBounds;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -20,20 +12,14 @@ pub struct Vertex {
 
 /// Expand bounds outward so min/max land on multiples of `major_line_block_spacing`.
 /// Degenerate axes round up to at least one major cell so something is visible.
-fn round_bounds_to_grid(bounds: &Bounds, major_line_block_spacing: i32) -> (IVec3, IVec3) {
+fn round_bounds_to_grid(bounds: GridBounds, major_line_block_spacing: i32) -> (IVec2, IVec2) {
     let spacing = major_line_block_spacing.max(1);
-    let min = *bounds.start();
-    let max = *bounds.end();
+    let GridBounds { min, max } = bounds;
     (
-        IVec3::new(
-            align_down(min.x, spacing),
-            align_down(min.y, spacing),
-            align_down(min.z, spacing),
-        ),
-        IVec3::new(
+        IVec2::new(align_down(min.x, spacing), align_down(min.y, spacing)),
+        IVec2::new(
             round_up_max(min.x, max.x, spacing),
             round_up_max(min.y, max.y, spacing),
-            round_up_max(min.z, max.z, spacing),
         ),
     )
 }
@@ -58,8 +44,9 @@ fn align_up(value: i32, spacing: i32) -> i32 {
 }
 
 /// CPU-side geometry for the reference ground grid and world axes.
-pub fn build_vertices(bounds: Bounds, major_line_block_spacing: i32) -> Vec<Vertex> {
-    let (min, max) = round_bounds_to_grid(&bounds, major_line_block_spacing);
+pub fn build_vertices(bounds: GridBounds, major_line_block_spacing: i32) -> Vec<Vertex> {
+    // `min` and `max` hold x and z; the grid lies on the `y = 0` plane.
+    let (min, max) = round_bounds_to_grid(bounds, major_line_block_spacing);
     let spacing = major_line_block_spacing.max(1);
     let mut vertices = Vec::new();
 
@@ -70,8 +57,8 @@ pub fn build_vertices(bounds: Bounds, major_line_block_spacing: i32) -> Vec<Vert
 
     let min_x = min.x as f32;
     let max_x = max.x as f32;
-    let min_z = min.z as f32;
-    let max_z = max.z as f32;
+    let min_z = min.y as f32;
+    let max_z = max.y as f32;
 
     for x in min.x..=max.x {
         if x == 0 {
@@ -86,7 +73,7 @@ pub fn build_vertices(bounds: Bounds, major_line_block_spacing: i32) -> Vec<Vert
         line([t, 0.0, min_z], [t, 0.0, max_z], color);
     }
 
-    for z in min.z..=max.z {
+    for z in min.y..=max.y {
         if z == 0 {
             continue;
         }
@@ -99,15 +86,16 @@ pub fn build_vertices(bounds: Bounds, major_line_block_spacing: i32) -> Vec<Vert
         line([min_x, 0.0, t], [max_x, 0.0, t], color);
     }
 
-    // World axes: X red, Y green, Z blue — clipped to rounded display bounds.
+    // World axes: X red, Y green, Z blue. X and Z are clipped to the rounded
+    // display bounds; Y rises one major cell.
     line(
         [min_x, 0.0, 0.0],
         [max_x, 0.0, 0.0],
         Config::GRID_X_AXIS_COLOR,
     );
     line(
-        [0.0, min.y as f32, 0.0],
-        [0.0, max.y as f32, 0.0],
+        [0.0, 0.0, 0.0],
+        [0.0, spacing as f32, 0.0],
         Config::GRID_Y_AXIS_COLOR,
     );
     line(

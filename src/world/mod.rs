@@ -1,10 +1,12 @@
 mod block_state;
+mod grid_bounds;
 
 use std::collections::HashMap;
 
 use glam::IVec3;
 
 pub use block_state::BlockState;
+pub use grid_bounds::GridBounds;
 
 /// Sparse voxel grid of placed blocks, laid out like a structure NBT file: a
 /// `palette` of block states, and `blocks` that each refer to one palette
@@ -17,6 +19,9 @@ pub use block_state::BlockState;
 pub struct World {
     palette: Vec<BlockState>,
     blocks: HashMap<IVec3, u32>,
+    /// Ground area the reference grid covers. Grows to surround every block
+    /// placed; removing a block does not shrink it.
+    grid_bounds: GridBounds,
     /// Cells placed into or removed from since the changes were last taken.
     changed: Vec<IVec3>,
     /// Set when more than the cells in `changed` may be out of date.
@@ -47,9 +52,14 @@ impl World {
     ) -> Self {
         let blocks: HashMap<IVec3, u32> = blocks.into_iter().collect();
         debug_assert!(blocks.values().all(|&s| (s as usize) < palette.len()));
+        let mut grid_bounds = GridBounds::default();
+        for &cell in blocks.keys() {
+            grid_bounds.include(cell);
+        }
         Self {
             palette,
             blocks,
+            grid_bounds,
             changed: Vec::new(),
             stale: true,
         }
@@ -64,6 +74,11 @@ impl World {
                 Some((min, max)) => Some((min.min(cell), max.max(cell))),
                 None => Some((cell, cell)),
             })
+    }
+
+    /// Ground area the reference grid covers.
+    pub fn grid_bounds(&self) -> GridBounds {
+        self.grid_bounds
     }
 
     pub fn is_occupied(&self, cell: IVec3) -> bool {
@@ -85,6 +100,7 @@ impl World {
         }
         let index = self.palette_index(state);
         self.blocks.insert(cell, index);
+        self.grid_bounds.include(cell);
         self.changed.push(cell);
         true
     }
@@ -157,6 +173,21 @@ mod tests {
         assert!(!world.place(IVec3::ZERO, &state("dirt")));
         assert_eq!(world.blocks().count(), 1);
         assert_eq!(world.get(IVec3::ZERO), Some(&state("stone")));
+    }
+
+    #[test]
+    fn grid_bounds_surround_placed_and_imported_blocks() {
+        let mut world = World::new();
+        assert_eq!(world.grid_bounds(), GridBounds::default());
+        world.place(IVec3::new(-2, 3, 6), &state("stone"));
+        let placed = world.grid_bounds();
+        assert_eq!(placed.min, glam::IVec2::new(-6, 0));
+        assert_eq!(placed.max, glam::IVec2::new(3, 11));
+        world.remove(IVec3::new(-2, 3, 6));
+        assert_eq!(world.grid_bounds(), placed);
+
+        let imported = World::from_structure(vec![state("stone")], [(IVec3::new(-2, 3, 6), 0)]);
+        assert_eq!(imported.grid_bounds(), placed);
     }
 
     #[test]

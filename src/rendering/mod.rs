@@ -15,6 +15,7 @@ use eframe::egui_wgpu::Callback;
 use glam::Mat4;
 
 use crate::textures::TextureLibrary;
+use crate::world::GridBounds;
 
 pub use highlight::Highlight;
 pub use scene_mesh::{MeshUpdates, SceneMesh};
@@ -24,6 +25,8 @@ pub struct Scene {
     pub view_proj: Mat4,
     /// Block mesh changes to upload before drawing.
     pub mesh_updates: MeshUpdates,
+    /// Ground area the reference grid covers.
+    pub grid_bounds: GridBounds,
     /// Block face to overlay as the placement target.
     pub highlight: Option<Highlight>,
 }
@@ -45,6 +48,7 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, scene: Scene) {
     let Scene {
         view_proj,
         mesh_updates,
+        grid_bounds,
         highlight,
     } = scene;
     painter.add(Callback::new_paint_callback(
@@ -56,7 +60,10 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, scene: Scene) {
     ));
     painter.add(Callback::new_paint_callback(
         rect,
-        grid::GridCallback { view_proj },
+        grid::GridCallback {
+            view_proj,
+            bounds: grid_bounds,
+        },
     ));
     painter.add(Callback::new_paint_callback(
         rect,

@@ -543,7 +543,5 @@ There are also layers to classify blocks and entities and determine individual b
 
 ## Open Issues
 
-- G will duplicate the current selected block
 - Current selected tool should be shown with symbol
-- Grid should extend based on placed blocks
 - Support mods block import

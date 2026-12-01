@@ -5,6 +5,7 @@ use glam::Mat4;
 
 use crate::config::CONFIG;
 use crate::constants;
+use crate::world::GridBounds;
 
 use super::grid_mesh::{self as grid, Vertex};
 
@@ -15,6 +16,23 @@ pub struct GridRenderer {
     uniform_buffer: wgpu::Buffer,
     vertex_buffer: wgpu::Buffer,
     vertex_count: u32,
+    /// Bounds and major-line spacing the vertex buffer was built for.
+    built_for: (GridBounds, i32),
+}
+
+/// Builds the grid's vertex buffer, returning it with its vertex count.
+fn build_vertex_buffer(
+    device: &wgpu::Device,
+    bounds: GridBounds,
+    spacing: i32,
+) -> (wgpu::Buffer, u32) {
+    let vertices = grid::build_vertices(bounds, spacing);
+    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("grid_vertices"),
+        contents: bytemuck::cast_slice(&vertices),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+    (buffer, vertices.len() as u32)
 }
 
 impl GridRenderer {
@@ -57,13 +75,8 @@ impl GridRenderer {
             }],
         });
 
-        let vertices =
-            grid::build_vertices(grid::default_bounds(), CONFIG.major_line_block_spacing());
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("grid_vertices"),
-            contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        let built_for = (GridBounds::default(), CONFIG.major_line_block_spacing());
+        let (vertex_buffer, vertex_count) = build_vertex_buffer(device, built_for.0, built_for.1);
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("grid_pipeline_layout"),
@@ -120,28 +133,37 @@ impl GridRenderer {
                 bind_group,
                 uniform_buffer,
                 vertex_buffer,
-                vertex_count: vertices.len() as u32,
+                vertex_count,
+                built_for,
             });
     }
 }
 
-/// Per-frame paint callback carrying the camera matrix.
+/// Per-frame paint callback carrying the camera matrix and the area to cover.
 pub struct GridCallback {
     pub view_proj: Mat4,
+    pub bounds: GridBounds,
 }
 
 impl egui_wgpu::CallbackTrait for GridCallback {
     fn prepare(
         &self,
-        _device: &wgpu::Device,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         _screen_descriptor: &egui_wgpu::ScreenDescriptor,
         _egui_encoder: &mut wgpu::CommandEncoder,
         callback_resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        let renderer: &GridRenderer = callback_resources
-            .get()
+        let renderer: &mut GridRenderer = callback_resources
+            .get_mut()
             .expect("GridRenderer not initialized");
+        // The lines are rebuilt only when the area or spacing changes.
+        let wanted = (self.bounds, CONFIG.major_line_block_spacing());
+        if renderer.built_for != wanted {
+            (renderer.vertex_buffer, renderer.vertex_count) =
+                build_vertex_buffer(device, wanted.0, wanted.1);
+            renderer.built_for = wanted;
+        }
         queue.write_buffer(
             &renderer.uniform_buffer,
             0,

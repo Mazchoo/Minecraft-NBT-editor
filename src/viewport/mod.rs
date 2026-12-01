@@ -167,6 +167,7 @@ impl Viewport {
             Scene {
                 view_proj: self.camera.view_proj(aspect),
                 mesh_updates: self.scene_mesh.updates(),
+                grid_bounds: world.grid_bounds(),
                 highlight: hit.map(|hit| Highlight {
                     cell: hit.cell,
                     face: hit.face,
