@@ -259,6 +259,15 @@ impl App {
         }
     }
 
+    /// Writes the surface of the world seen from outside to `path` as an OBJ
+    /// model.
+    fn export_obj(&self, path: &Path) {
+        match export::obj::save(&self.world, &self.models, &self.textures, path) {
+            Ok(faces) => log::info!("exported {faces} faces to {}", path.display()),
+            Err(err) => log::error!("failed to export {}: {err}", path.display()),
+        }
+    }
+
     /// Ctrl+Z undoes the last transaction. Left to the focused widget while
     /// one is taking keyboard input, so text fields keep their own undo.
     fn handle_undo_shortcut(&mut self, ui: &mut egui::Ui) {
@@ -361,6 +370,7 @@ impl eframe::App for App {
                 Some(ribbon::Action::SetJar(path)) => self.start_jar_import(path),
                 Some(ribbon::Action::ImportNbt(path)) => self.start_nbt_import(path),
                 Some(ribbon::Action::ExportNbt(path)) => self.export_nbt(&path),
+                Some(ribbon::Action::ExportObj(path)) => self.export_obj(&path),
                 None => return,
             }
             ui.ctx().request_repaint();

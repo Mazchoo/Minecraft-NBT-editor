@@ -61,26 +61,43 @@ pub const CHEST_TYPE_PROPERTY: &str = "type";
 /// Blockstate property naming which half of its cell a slab fills.
 pub const SLAB_TYPE_PROPERTY: &str = "type";
 
+/// Blockstate property naming which half of its cell a stair or trapdoor
+/// fills.
+pub const HALF_PROPERTY: &str = "half";
+
+/// Blockstate property naming how a stair joins its neighbours, or which way
+/// a rail runs.
+pub const SHAPE_PROPERTY: &str = "shape";
+
+/// Values of [`SHAPE_PROPERTY`] a stair takes. No other block takes them.
+pub const STAIR_SHAPES: [&str; 5] = [
+    "straight",
+    "inner_left",
+    "inner_right",
+    "outer_left",
+    "outer_right",
+];
+
 /// Blockstate values a flip swaps besides directions and sides: the axes
 /// (`x`, `y`, `z`) whose flip swaps them, the property and its two values.
 /// A vertical flip swaps tops and bottoms; a horizontal one swaps left and
 /// right, and the rail shapes that mirror on that axis.
 pub const FLIPPED_VALUES: [(&[&str], &str, &str, &str); 15] = [
-    (&["y"], "half", "top", "bottom"),
+    (&["y"], HALF_PROPERTY, "top", "bottom"),
     (&["y"], SLAB_TYPE_PROPERTY, "top", "bottom"),
     (&["y"], "face", "floor", "ceiling"),
     (&["y"], "attachment", "floor", "ceiling"),
     (&["y"], "vertical_direction", "up", "down"),
     (&["x", "z"], CHEST_TYPE_PROPERTY, "left", "right"),
     (&["x", "z"], "hinge", "left", "right"),
-    (&["x", "z"], "shape", "inner_left", "inner_right"),
-    (&["x", "z"], "shape", "outer_left", "outer_right"),
-    (&["x"], "shape", "ascending_east", "ascending_west"),
-    (&["x"], "shape", "north_east", "north_west"),
-    (&["x"], "shape", "south_east", "south_west"),
-    (&["z"], "shape", "ascending_north", "ascending_south"),
-    (&["z"], "shape", "north_east", "south_east"),
-    (&["z"], "shape", "north_west", "south_west"),
+    (&["x", "z"], SHAPE_PROPERTY, "inner_left", "inner_right"),
+    (&["x", "z"], SHAPE_PROPERTY, "outer_left", "outer_right"),
+    (&["x"], SHAPE_PROPERTY, "ascending_east", "ascending_west"),
+    (&["x"], SHAPE_PROPERTY, "north_east", "north_west"),
+    (&["x"], SHAPE_PROPERTY, "south_east", "south_west"),
+    (&["z"], SHAPE_PROPERTY, "ascending_north", "ascending_south"),
+    (&["z"], SHAPE_PROPERTY, "north_east", "south_east"),
+    (&["z"], SHAPE_PROPERTY, "north_west", "south_west"),
 ];
 
 /// Side length, in texels, of the layout chest atlases are drawn on. A larger
@@ -294,3 +311,23 @@ pub const EXPORT_DATA_VERSION: i32 = 3465;
 
 /// File name suggested when exporting a structure.
 pub const EXPORT_FILE_NAME: &str = "structure.nbt";
+
+/// File name suggested when exporting an OBJ model.
+pub const OBJ_EXPORT_FILE_NAME: &str = "structure.obj";
+
+/// Extension of the material library written beside an OBJ model.
+pub const OBJ_MATERIAL_EXTENSION: &str = "mtl";
+
+/// Added to the OBJ file's stem to name the folder its textures are written to.
+pub const OBJ_TEXTURES_DIR_SUFFIX: &str = "_textures";
+
+/// Material name of faces drawn with the missing texture.
+pub const OBJ_MISSING_MATERIAL_NAME: &str = "missing";
+
+/// Steps per block that OBJ positions and texture coordinates are rounded
+/// to. Vertices that round to the same step are written once.
+pub const OBJ_UNITS_PER_BLOCK: f64 = 100_000.0;
+
+/// How far, in blocks, a vertex may be from a side of its cell and still
+/// count as lying on it.
+pub const OBJ_SIDE_TOLERANCE: f32 = 1e-4;

@@ -21,9 +21,25 @@ pub struct BlockVertex {
 pub struct BlockMesh {
     pub vertices: Vec<BlockVertex>,
     pub indices: Vec<u32>,
+    /// Leaves directional shading out of the vertex colours.
+    unshaded: bool,
 }
 
 impl BlockMesh {
+    /// An empty mesh whose vertex colours are the tint alone, with no
+    /// directional shading.
+    pub fn unshaded() -> Self {
+        Self {
+            unshaded: true,
+            ..Self::default()
+        }
+    }
+
+    /// `shade`, or none for an unshaded mesh.
+    fn shade(&self, shade: f32) -> f32 {
+        if self.unshaded { 1.0 } else { shade }
+    }
+
     /// Appends `block` occupying the cell whose min corner is `origin`.
     ///
     /// `tile_of` maps a `TextureLibrary` key to a texture tile. Unknown
@@ -75,7 +91,7 @@ fn emit_basic(
         }
         let texture = face_texture(part.elements(), face);
         let tint = face_tint(block, part.elements(), face);
-        let shade = shade_factor(part.elements().first(), face);
+        let shade = mesh.shade(shade_factor(part.elements().first(), face));
         let color = shade_color(tint, shade);
         let tile = tile_of(texture);
         emit_quad(mesh, origin, corners, tile, color);
@@ -133,7 +149,7 @@ fn emit_element(
         if toward.is_some_and(|side| hidden & side.bit() != 0) {
             continue;
         }
-        let shade = if element.shade() { face.shade() } else { 1.0 };
+        let shade = mesh.shade(if element.shade() { face.shade() } else { 1.0 });
         let color = shade_color(block.tint(face_data.tint_index()), shade);
         let tile = tile_of(face_data.texture());
         let uv_rotation = face_data.uv_rotation();

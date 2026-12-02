@@ -497,6 +497,25 @@ exporting it without edits gives a byte-identical file.
     header. `flate2` uses the C zlib backend for this.
 *   **Module:** `src/export/nbt.rs`.
 
+### 6.10. OBJ Export
+
+**File → Export OBJ** writes the surface of the world that can be seen from outside it to a
+Wavefront `.obj` file. Cavities are left out.
+
+*   **Outside.** The cells a path from beyond the structure leads into. A path steps between
+    cells sharing a side unless the block in either cell closes that side with a full opaque
+    face. A space behind transparent blocks is outside; a sealed room is a cavity.
+*   **Faces.** A face is written when the renderer would draw it (5.x culling) and it does not
+    face a cavity. A block inside a cavity is not written. A block closing a cavity off is
+    written as the faces lying on its sides that face outside.
+*   **Geometry.** Quads wound counter-clockwise from outside, in world coordinates, one block per
+    unit. Positions and texture coordinates are rounded to `1 / OBJ_UNITS_PER_BLOCK` and each
+    distinct one is written once.
+*   **Materials.** `<name>.mtl` beside the file, one material per texture and tint. Each has a
+    PNG in `<name>_textures/`, with the tint multiplied in; an animated texture gives its first
+    frame. Directional shading is not written.
+*   **Module:** `src/export/obj.rs`.
+
 ---
 
 ## 7. Implementation Phases
