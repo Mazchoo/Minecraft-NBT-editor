@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use crate::constants::{
-    AXIS_PROPERTY, DEFAULT_NAMESPACE, FACING_PROPERTY, FLIPPED_VALUES, ROTATION_PROPERTY,
-    ROTATION_STEPS,
+    AXIS_PROPERTY, DEFAULT_NAMESPACE, FACING_PROPERTY, FLIPPED_VALUES, IMPLICIT_FACINGS,
+    ROTATION_PROPERTY, ROTATION_STEPS,
 };
 use crate::models::Face;
 
@@ -48,6 +48,46 @@ impl BlockState {
                 name: self.name.clone(),
                 properties,
             })
+    }
+
+    /// This state with the orientation it is drawn in written out. A state
+    /// may leave out `rotation` or `facing` although its block is drawn by
+    /// them. Each one that is missing is added when the block is drawn
+    /// differently for some of its values, set to the value the block is
+    /// drawn the same with. `draws_alike` tells whether a state is drawn the
+    /// same as this one.
+    pub fn with_implicit_orientation(&self, draws_alike: impl Fn(&Self) -> bool) -> Self {
+        let quarter = usize::from(ROTATION_STEPS / 4);
+        let rotations = (0..ROTATION_STEPS)
+            .step_by(quarter)
+            .map(|step| step.to_string());
+        let facings = IMPLICIT_FACINGS.iter().map(|facing| (*facing).to_owned());
+        let mut out = self.clone();
+        for (property, values) in [
+            (ROTATION_PROPERTY, rotations.collect::<Vec<_>>()),
+            (FACING_PROPERTY, facings.collect()),
+        ] {
+            if out.properties.contains_key(property) {
+                continue;
+            }
+            let alike: Vec<bool> = values
+                .iter()
+                .map(|value| {
+                    let mut candidate = out.clone();
+                    candidate
+                        .properties
+                        .insert(property.to_owned(), value.clone());
+                    draws_alike(&candidate)
+                })
+                .collect();
+            if let Some(implicit) = alike.iter().position(|&alike| alike)
+                && alike.contains(&false)
+            {
+                out.properties
+                    .insert(property.to_owned(), values[implicit].clone());
+            }
+        }
+        out
     }
 
     /// This state mirrored across the plane through the block's centre
@@ -272,6 +312,46 @@ mod tests {
             Some(state(&[("rotation", "14")]))
         );
         assert_eq!(state(&[("rotation", "2")]).rotated(Face::East), None);
+    }
+
+    #[test]
+    fn implicit_orientation_is_the_value_the_block_is_drawn_with() {
+        // Drawn by `rotation`, and without it as with 0.
+        let by_rotation = |candidate: &BlockState| {
+            candidate
+                .properties
+                .get("rotation")
+                .is_none_or(|v| v == "0")
+        };
+        assert_eq!(
+            state(&[]).with_implicit_orientation(by_rotation),
+            state(&[("rotation", "0")])
+        );
+        // Drawn by `facing`, and without it as facing up.
+        let by_facing =
+            |candidate: &BlockState| candidate.properties.get("facing").is_none_or(|v| v == "up");
+        assert_eq!(
+            state(&[("lit", "true")]).with_implicit_orientation(by_facing),
+            state(&[("facing", "up"), ("lit", "true")])
+        );
+        // Any value but a sideways one is drawn facing north.
+        let sideways = |candidate: &BlockState| {
+            !matches!(
+                candidate.properties.get("facing").map(String::as_str),
+                Some("east" | "south" | "west")
+            )
+        };
+        assert_eq!(
+            state(&[]).with_implicit_orientation(sideways),
+            state(&[("facing", "north")])
+        );
+        // Drawn the same whatever the properties: nothing is added.
+        assert_eq!(state(&[]).with_implicit_orientation(|_| true), state(&[]));
+        // A property the state has is left alone.
+        assert_eq!(
+            state(&[("rotation", "6")]).with_implicit_orientation(|_| false),
+            state(&[("rotation", "6")])
+        );
     }
 
     #[test]

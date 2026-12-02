@@ -10,11 +10,11 @@ use key_events::{cursor_ndc, handle_input};
 
 use crate::block_models::ModelLibrary;
 use crate::config::Config;
-use crate::models::Block;
+use crate::models::{Block, Face};
 use crate::rendering::{self, Highlight, Scene, SceneMesh};
 use crate::textures::TextureLibrary;
 use crate::transactions::{
-    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PushBlocks, RemoveBlock, RotateBlock,
+    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PushBlocks, RemoveBlock,
 };
 use crate::ui::left_panel::Tool;
 use crate::world::{BlockState, World};
@@ -100,7 +100,12 @@ impl Viewport {
         {
             match (tool, selected_state.cloned()) {
                 (Tool::Rotate, _) => {
-                    history.execute(world, RotateBlock::new(hit.cell, hit.face));
+                    let turned = world
+                        .get(hit.cell)
+                        .and_then(|state| rotated(state, hit.face, models));
+                    if let Some(turned) = turned {
+                        history.execute(world, ChangeVariant::new(hit.cell, turned.properties));
+                    }
                 }
                 (Tool::Push, _) => {
                     history.execute(world, PushBlocks::new(hit.cell, hit.face));
@@ -208,11 +213,25 @@ pub fn key_pressed(ui: &egui::Ui, key: egui::Key) -> bool {
 
 /// Whether `state` fills its whole cell.
 fn is_full_block(state: &BlockState, models: &ModelLibrary) -> bool {
+    drawn(state, models).is_full_block()
+}
+
+/// The block `state` is drawn as.
+fn drawn(state: &BlockState, models: &ModelLibrary) -> Block {
     Block::from_resolved(
         state.name.as_str(),
         &models.resolve(&state.name, &state.properties),
     )
-    .is_full_block()
+}
+
+/// `state` turned about the axis through `about` ([`BlockState::rotated`]),
+/// starting from the orientation it is drawn in
+/// ([`BlockState::with_implicit_orientation`]).
+fn rotated(state: &BlockState, about: Face, models: &ModelLibrary) -> Option<BlockState> {
+    let before = drawn(state, models);
+    state
+        .with_implicit_orientation(|candidate| drawn(candidate, models).draws_like(&before))
+        .rotated(about)
 }
 
 fn placement_hit(
@@ -258,4 +277,118 @@ fn point_at(
     let hit = face_at(camera, pos, rect, aspect, world)?;
     let dir = camera.cursor_ray(cursor_ndc(rect, pos), aspect);
     Some(hit.point_on_ray(camera.eye(), dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    /// A library holding a stone cube and, as in vanilla, heads, signs and
+    /// chests whose only state names a model without geometry.
+    fn models() -> ModelLibrary {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "minecraft-nbt-editor-viewport-rotate-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("cube.json"),
+            r##"{"elements": [{"from": [0, 0, 0], "to": [16, 16, 16], "faces": {
+                "down": {"texture": "#all"}, "up": {"texture": "#all"},
+                "north": {"texture": "#all"}, "south": {"texture": "#all"},
+                "west": {"texture": "#all"}, "east": {"texture": "#all"}
+            }}]}"##,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(crate::constants::MODELS_MANIFEST_FILE),
+            r#"{
+                "cube": {"file_name": "cube.json", "parent": null, "textures": {},
+                         "elements_from": "cube"},
+                "stone": {"file_name": "stone.json", "parent": "cube",
+                          "textures": {"all": "stone"}, "elements_from": "cube"},
+                "skull": {"file_name": "skull.json", "parent": null,
+                          "textures": {"particle": "soul_sand"}, "elements_from": null}
+            }"#,
+        )
+        .unwrap();
+        let entity = r#"{"variants": [{"properties": {}, "apply": {"model": "skull"}}]}"#;
+        std::fs::write(
+            dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
+            format!(
+                r#"{{
+                    "stone": {{"variants": [{{"properties": {{}}, "apply": {{"model": "stone"}}}}]}},
+                    "creeper_head": {entity}, "creeper_wall_head": {entity},
+                    "oak_sign": {entity}, "chest": {entity}
+                }}"#
+            ),
+        )
+        .unwrap();
+        let models = ModelLibrary::from_cache_dir(&dir);
+        std::fs::remove_dir_all(dir).ok();
+        models
+    }
+
+    fn state(id: &str, pairs: &[(&str, &str)]) -> BlockState {
+        let properties: BTreeMap<String, String> = pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        BlockState::new(id, properties)
+    }
+
+    #[test]
+    fn a_block_without_orientation_properties_turns_from_how_it_is_drawn() {
+        let models = models();
+        for (id, about, property, value) in [
+            ("creeper_head", Face::Up, "rotation", "4"),
+            ("creeper_head", Face::Down, "rotation", "12"),
+            ("oak_sign", Face::Up, "rotation", "4"),
+            ("creeper_wall_head", Face::Up, "facing", "east"),
+            ("chest", Face::Down, "facing", "west"),
+            ("stone", Face::East, "facing", "north"),
+        ] {
+            assert_eq!(
+                rotated(&state(id, &[]), about, &models),
+                Some(state(id, &[(property, value)])),
+                "{id} about {about:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_block_turns_only_about_the_axis_through_the_hit_face() {
+        let models = models();
+        // `rotation` is about the vertical: a side face does not turn it.
+        for about in [Face::North, Face::East, Face::South, Face::West] {
+            assert_eq!(rotated(&state("creeper_head", &[]), about, &models), None);
+        }
+        assert_eq!(rotated(&state("stone", &[]), Face::Up, &models), None);
+        assert_eq!(
+            rotated(&state("creeper_wall_head", &[]), Face::East, &models),
+            Some(state("creeper_wall_head", &[("facing", "down")]))
+        );
+    }
+
+    #[test]
+    fn four_turns_return_to_the_same_drawing() {
+        let models = models();
+        for id in ["creeper_head", "creeper_wall_head", "chest", "stone"] {
+            let start = state(id, &[]);
+            let about = if id == "stone" { Face::East } else { Face::Up };
+            let mut turned = start.clone();
+            for _ in 0..4 {
+                turned = rotated(&turned, about, &models).expect(id);
+            }
+            assert!(
+                drawn(&turned, &models).draws_like(&drawn(&start, &models)),
+                "{id}"
+            );
+        }
+    }
 }

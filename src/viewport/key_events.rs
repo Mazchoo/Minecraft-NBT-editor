@@ -33,13 +33,8 @@ pub fn handle_input(
 
         // WASD: pan the camera focus in its horizontal plane.
         // Space/Shift: move it up/down.
-        let (dt, keys, shift) = ui.input(|i| {
-            (
-                i.stable_dt.min(0.1),
-                i.keys_down.clone(),
-                i.modifiers.shift,
-            )
-        });
+        let (dt, keys, shift) =
+            ui.input(|i| (i.stable_dt.min(0.1), i.keys_down.clone(), i.modifiers.shift));
         let mut pan = Vec3::ZERO;
         if keys.contains(&egui::Key::W) {
             pan.z += 1.0;

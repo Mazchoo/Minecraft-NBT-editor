@@ -380,8 +380,7 @@ Each edit is a `Transaction`. `History` applies it, keeps the last `Config::undo
 | `PlaceBlock` | Place a block state in an empty cell | Remove it, if the cell still holds that state |
 | `PlaceBlockFacing` | `PlaceBlock` with `facing` set to the hit face | Same as `PlaceBlock` |
 | `RemoveBlock` | Remove the block in a cell | Put it back, if the cell is still empty |
-| `RotateBlock` | Replace a block's state with the turned one (6.6) | Restore the state, if the cell still holds the turned one |
-| `ChangeVariant` | Replace a block's properties with those of another variant (6.8) | Restore the state, if the cell still holds the changed one |
+| `ChangeVariant` | Replace a block's properties with those of another variant (6.8) or of the turned state (6.6) | Restore the state, if the cell still holds the changed one |
 | `PushBlocks` | Move a block and the row behind it one cell away from the hit face | Move them back, if each still holds its pushed block and the emptied cell is still empty |
 
 ### 6.3. World Storage
@@ -440,6 +439,16 @@ as seen looking at that face. Only the block's properties change:
 *   When the quarter turn is not possible or changes nothing, the half turn is taken, then the
     three-quarter turn. When none changes the state, nothing happens.
 *   The turned value is not checked against the block's blockstate file.
+
+The Rotate tool turns the block about the axis through the hit face, from the orientation it is
+drawn in:
+
+*   A state may leave out `rotation` or `facing` although the block is drawn by them. Each missing
+    one is written out when some value of it changes how the block is drawn
+    (`Block::draws_like`), as the value that draws it the same
+    (`BlockState::with_implicit_orientation`). `rotation` tries 0, 4, 8, 12; `facing` tries
+    `constants::IMPLICIT_FACINGS` in order.
+*   The change is a `ChangeVariant` transaction.
 
 ### 6.7. Flipping
 

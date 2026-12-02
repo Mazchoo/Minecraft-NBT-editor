@@ -17,8 +17,8 @@ use image::RgbaImage;
 
 use crate::block_models::ModelLibrary;
 use crate::constants::{
-    OBJ_MATERIAL_EXTENSION, OBJ_MISSING_MATERIAL_NAME, OBJ_SIDE_TOLERANCE,
-    OBJ_TEXTURES_DIR_SUFFIX, OBJ_UNITS_PER_BLOCK,
+    OBJ_MATERIAL_EXTENSION, OBJ_MISSING_MATERIAL_NAME, OBJ_SIDE_TOLERANCE, OBJ_TEXTURES_DIR_SUFFIX,
+    OBJ_UNITS_PER_BLOCK,
 };
 use crate::models::{Block, Face};
 use crate::rendering::{BlockMesh, BlockVertex};
@@ -434,7 +434,8 @@ mod tests {
     /// transparent one and `stone_slab` the bottom half of a cube.
     fn libraries() -> (ModelLibrary, TextureLibrary) {
         let dir = temp_dir("libraries");
-        let side = |face: &str| format!(r##""{face}": {{ "texture": "#all", "cullface": "{face}" }}"##);
+        let side =
+            |face: &str| format!(r##""{face}": {{ "texture": "#all", "cullface": "{face}" }}"##);
         let sides = ["north", "south", "west", "east"].map(side).join(",");
         fs::write(
             dir.join("cube.json"),

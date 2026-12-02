@@ -20,7 +20,7 @@ pub enum Axis {
 }
 
 /// One box in model space (0-16 per axis, permitted range -16..32) with up to six faces.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Element {
     from: Vec3,
     to: Vec3,
@@ -30,7 +30,7 @@ pub struct Element {
 }
 
 /// Per-element rotation about one axis, applied before the block origin.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ElementRotation {
     origin: Vec3,
     axis: Axis,
@@ -39,7 +39,7 @@ pub struct ElementRotation {
 }
 
 /// One face of an element. Absent faces are not drawn.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ElementFace {
     texture: String,
     uv: [f32; 4],

@@ -317,7 +317,7 @@ pub struct Block {
 }
 
 /// Geometry from one resolved model, plus palette-driven orientation.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BlockPart {
     model: String,
     elements: Vec<Element>,
@@ -498,6 +498,12 @@ impl Block {
 
     pub fn is_opaque(&self) -> bool {
         self.opaque
+    }
+
+    /// Whether this block and `other` are drawn the same: the same geometry
+    /// in the same orientation.
+    pub fn draws_like(&self, other: &Self) -> bool {
+        self.block_type == other.block_type && self.parts == other.parts
     }
 
     /// Whether the block fills its whole cell: one of its models spans all

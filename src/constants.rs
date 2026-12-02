@@ -48,6 +48,10 @@ pub const TRUE_VALUE: &str = "true";
 /// Blockstate property naming the direction a block points.
 pub const FACING_PROPERTY: &str = "facing";
 
+/// Values of [`FACING_PROPERTY`], in the order they are tried when working
+/// out which one a state without the property is drawn as.
+pub const IMPLICIT_FACINGS: [&str; 6] = ["north", "east", "south", "west", "up", "down"];
+
 /// Blockstate property turning a free-standing sign, banner or head about
 /// the vertical, clockwise from above.
 pub const ROTATION_PROPERTY: &str = "rotation";
