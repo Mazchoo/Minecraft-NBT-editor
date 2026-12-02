@@ -1,10 +1,14 @@
 use std::collections::BTreeMap;
 
+use glam::IVec3;
+
 use crate::constants::{
-    AXIS_PROPERTY, DEFAULT_NAMESPACE, FACING_PROPERTY, FLIPPED_VALUES, IMPLICIT_FACINGS,
-    ROTATION_PROPERTY, ROTATION_STEPS,
+    AXIS_PROPERTY, DEFAULT_NAMESPACE, FACING_PROPERTY, FLIPPED_VALUES, HALF_BOTTOM, HALF_PROPERTY,
+    HALF_TOP, IMPLICIT_FACINGS, ROTATION_PROPERTY, ROTATION_STEPS, SHAPE_PROPERTY,
+    STAIR_INNER_LEFT, STAIR_INNER_RIGHT, STAIR_OUTER_LEFT, STAIR_OUTER_RIGHT, STAIR_STRAIGHT,
 };
 use crate::models::Face;
+use crate::models::has_stairs_structure::has_stairs_structure;
 
 /// One entry of a structure's `palette`: the block's `Name` and `Properties`,
 /// exactly as they are written to the NBT file.
@@ -88,6 +92,52 @@ impl BlockState {
             }
         }
         out
+    }
+
+    /// This stair shaped to sit in `part` of its cell: -1, 0 or 1 per axis,
+    /// 0 being the middle. A corner gives the outer corner whose raised
+    /// quarter is there. The middle of a horizontal edge gives the straight
+    /// stair whose step runs along it, and of a vertical edge the inner
+    /// corner around it, in the half the state already has. `None` for a
+    /// part on neither a corner nor an edge, or a state that is not a stair.
+    pub fn stairs_in(&self, part: IVec3) -> Option<Self> {
+        if !has_stairs_structure(&self.properties) {
+            return None;
+        }
+        let across = [(part.z, Face::North), (part.x, Face::West)].map(|(side, low)| match side {
+            0 => None,
+            side if side < 0 => Some(low),
+            _ => Some(low.opposite()),
+        });
+        let (facing, shape) = match (across, part.y) {
+            ([Some(facing), None] | [None, Some(facing)], side) if side != 0 => {
+                (facing, STAIR_STRAIGHT)
+            }
+            ([Some(facing), Some(side)], level) => {
+                // Left of `facing` is a quarter turn anticlockwise from above.
+                let left = facing.turned_about(Face::Down) == side;
+                let shape = match (level != 0, left) {
+                    (true, true) => STAIR_OUTER_LEFT,
+                    (true, false) => STAIR_OUTER_RIGHT,
+                    (false, true) => STAIR_INNER_LEFT,
+                    (false, false) => STAIR_INNER_RIGHT,
+                };
+                (facing, shape)
+            }
+            _ => return None,
+        };
+        let mut out = self.clone();
+        let mut set = |property: &str, value: &str| {
+            out.properties.insert(property.to_owned(), value.to_owned());
+        };
+        set(FACING_PROPERTY, facing.name());
+        set(SHAPE_PROPERTY, shape);
+        match part.y {
+            0 => {}
+            level if level < 0 => set(HALF_PROPERTY, HALF_BOTTOM),
+            _ => set(HALF_PROPERTY, HALF_TOP),
+        }
+        Some(out)
     }
 
     /// This state mirrored across the plane through the block's centre
@@ -239,6 +289,91 @@ mod tests {
 
     fn state(pairs: &[(&str, &str)]) -> BlockState {
         BlockState::new("block", props(pairs))
+    }
+
+    fn stair(facing: &str, half: &str, shape: &str) -> BlockState {
+        state(&[
+            ("facing", facing),
+            ("half", half),
+            ("shape", shape),
+            ("waterlogged", "false"),
+        ])
+    }
+
+    #[test]
+    fn a_stair_in_a_corner_is_the_outer_corner_raised_there() {
+        let selected = stair("east", "bottom", "straight");
+        for (x, z, facing, shape) in [
+            (-1, -1, "north", "outer_left"),
+            (1, -1, "north", "outer_right"),
+            (-1, 1, "south", "outer_right"),
+            (1, 1, "south", "outer_left"),
+        ] {
+            for (y, half) in [(-1, "bottom"), (1, "top")] {
+                assert_eq!(
+                    selected.stairs_in(IVec3::new(x, y, z)),
+                    Some(stair(facing, half, shape)),
+                    "{x} {y} {z}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_stair_on_a_horizontal_edge_is_straight_and_steps_up_to_it() {
+        let selected = stair("east", "bottom", "inner_left");
+        for (x, z, facing) in [
+            (0, -1, "north"),
+            (0, 1, "south"),
+            (-1, 0, "west"),
+            (1, 0, "east"),
+        ] {
+            for (y, half) in [(-1, "bottom"), (1, "top")] {
+                assert_eq!(
+                    selected.stairs_in(IVec3::new(x, y, z)),
+                    Some(stair(facing, half, "straight")),
+                    "{x} {y} {z}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_stair_on_a_vertical_edge_is_the_inner_corner_in_its_own_half() {
+        for half in ["bottom", "top"] {
+            let selected = stair("east", half, "straight");
+            for (x, z, facing, shape) in [
+                (-1, -1, "north", "inner_left"),
+                (1, -1, "north", "inner_right"),
+                (-1, 1, "south", "inner_right"),
+                (1, 1, "south", "inner_left"),
+            ] {
+                assert_eq!(
+                    selected.stairs_in(IVec3::new(x, 0, z)),
+                    Some(stair(facing, half, shape)),
+                    "{x} {z}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn twenty_parts_of_a_cell_shape_a_stair_each_differently() {
+        let selected = stair("east", "bottom", "straight");
+        let mut shaped = std::collections::BTreeSet::new();
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    let part = IVec3::new(x, y, z);
+                    let on_corner_or_edge = [x, y, z].iter().filter(|side| **side != 0).count() > 1;
+                    let placed = selected.stairs_in(part);
+                    assert_eq!(placed.is_some(), on_corner_or_edge, "{part}");
+                    shaped.extend(placed);
+                }
+            }
+        }
+        assert_eq!(shaped.len(), 20);
+        assert_eq!(state(&[("facing", "north")]).stairs_in(IVec3::ONE), None);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use glam::{IVec3, Vec3};
 
+use crate::constants::STAIR_PLACEMENT_PARTS;
 use crate::models::Face;
 
 /// Maximum ray travel, in blocks, for placement picking.
@@ -24,6 +25,21 @@ impl FaceHit {
     /// World-space centre of the hit face.
     pub fn face_centre(self) -> Vec3 {
         self.cell.as_vec3() + Vec3::splat(0.5) + self.face.offset().as_vec3() * 0.5
+    }
+
+    /// Which part of the placement cell `point`, on the hit face, touches,
+    /// with the cell cut into [`STAIR_PLACEMENT_PARTS`] along each side:
+    /// -1, 0 or 1 per axis, 0 being the middle. Along the face normal it is
+    /// always the part against the hit cell.
+    pub fn placement_part(self, point: Vec3) -> IVec3 {
+        let local = point - self.placement_cell().as_vec3();
+        let part = |v: f32| {
+            ((v * STAIR_PLACEMENT_PARTS as f32).floor() as i32).clamp(0, STAIR_PLACEMENT_PARTS - 1)
+                - STAIR_PLACEMENT_PARTS / 2
+        };
+        let normal = self.face.offset();
+        IVec3::new(part(local.x), part(local.y), part(local.z)) * (IVec3::ONE - normal.abs())
+            - normal
     }
 
     /// Where the ray `origin + t * dir` crosses the plane of the hit face.
@@ -236,6 +252,36 @@ mod tests {
         let hit = pick(Vec3::new(0.5, -5.0, 0.5), Vec3::Y, none).unwrap();
         assert_eq!(hit.cell, IVec3::new(0, -1, 0));
         assert_eq!(hit.face, Face::Up);
+    }
+
+    #[test]
+    fn placement_part_is_the_third_of_the_face_under_the_point() {
+        let top = FaceHit {
+            cell: IVec3::ZERO,
+            face: Face::Up,
+        };
+        for (point, part) in [
+            (Vec3::new(0.1, 1.0, 0.1), IVec3::new(-1, -1, -1)),
+            (Vec3::new(0.5, 1.0, 0.1), IVec3::new(0, -1, -1)),
+            (Vec3::new(0.9, 1.0, 0.5), IVec3::new(1, -1, 0)),
+            (Vec3::new(0.5, 1.0, 0.5), IVec3::new(0, -1, 0)),
+            (Vec3::new(1.0, 1.0, 0.0), IVec3::new(1, -1, -1)),
+        ] {
+            assert_eq!(top.placement_part(point), part, "{point}");
+        }
+        // The cell east of the block at (-3, 2, 5): the point is on its west side.
+        let east = FaceHit {
+            cell: IVec3::new(-3, 2, 5),
+            face: Face::East,
+        };
+        assert_eq!(
+            east.placement_part(Vec3::new(-2.0, 2.9, 5.5)),
+            IVec3::new(-1, 1, 0)
+        );
+        assert_eq!(
+            east.placement_part(Vec3::new(-2.0, 2.5, 5.9)),
+            IVec3::new(-1, 0, 1)
+        );
     }
 
     #[test]

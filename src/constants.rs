@@ -73,14 +73,32 @@ pub const HALF_PROPERTY: &str = "half";
 /// a rail runs.
 pub const SHAPE_PROPERTY: &str = "shape";
 
-/// Values of [`SHAPE_PROPERTY`] a stair takes. No other block takes them.
+/// Values of [`HALF_PROPERTY`].
+pub const HALF_BOTTOM: &str = "bottom";
+pub const HALF_TOP: &str = "top";
+
+/// Values of [`SHAPE_PROPERTY`] for a stair: a straight run, a corner with
+/// one raised quarter (outer) and a corner with three (inner). The corner is
+/// to the left or right of `facing`, seen from above with `facing` ahead.
+pub const STAIR_STRAIGHT: &str = "straight";
+pub const STAIR_OUTER_LEFT: &str = "outer_left";
+pub const STAIR_OUTER_RIGHT: &str = "outer_right";
+pub const STAIR_INNER_LEFT: &str = "inner_left";
+pub const STAIR_INNER_RIGHT: &str = "inner_right";
+
+/// Values of [`SHAPE_PROPERTY`] a stair takes, in the order its variants
+/// list them. No other block takes them.
 pub const STAIR_SHAPES: [&str; 5] = [
-    "straight",
-    "inner_left",
-    "inner_right",
-    "outer_left",
-    "outer_right",
+    STAIR_STRAIGHT,
+    STAIR_OUTER_LEFT,
+    STAIR_OUTER_RIGHT,
+    STAIR_INNER_LEFT,
+    STAIR_INNER_RIGHT,
 ];
+
+/// Parts along each side of a cell that the Extend tool tells apart when it
+/// places a stair: 27 in all, the 20 on a corner or an edge each a placement.
+pub const STAIR_PLACEMENT_PARTS: i32 = 3;
 
 /// Blockstate values a flip swaps besides directions and sides: the axes
 /// (`x`, `y`, `z`) whose flip swaps them, the property and its two values.

@@ -5,7 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::model_json::asset_stem;
-use crate::constants::{DOWN_PROPERTY, PROPERTY_VALUE_SETS, TRUE_VALUE};
+use crate::constants::{
+    DOWN_PROPERTY, PROPERTY_VALUE_SETS, SHAPE_PROPERTY, STAIR_SHAPES, STAIR_STRAIGHT, TRUE_VALUE,
+};
+use crate::models::has_stairs_structure::has_stairs_structure;
 
 /// One `assets/{namespace}/blockstates/{block}.json`, reduced to what the
 /// editor uses. Model ids are stems; weighted model lists keep their first
@@ -167,16 +170,23 @@ impl BlockDefinition {
     /// Every state the block can be placed in, as property maps, at most
     /// `limit` of them.
     ///
+    /// A stair lists the shapes of each facing and half in the order of
+    /// [`STAIR_SHAPES`], so outer corners come before inner ones.
+    ///
     /// A multipart block lists every combination of the property values its
     /// conditions test. [`DOWN_PROPERTY`] varies slowest, `true` first, so the
     /// states attached to the block below come first.
     pub fn variants(&self, limit: usize) -> Vec<BTreeMap<String, String>> {
         match self {
-            Self::Variants(variants) => variants
-                .iter()
-                .take(limit)
-                .map(|variant| variant.properties.clone())
-                .collect(),
+            Self::Variants(variants) => {
+                let mut listed: Vec<BTreeMap<String, String>> = variants
+                    .iter()
+                    .map(|variant| variant.properties.clone())
+                    .collect();
+                order_stair_shapes(&mut listed);
+                listed.truncate(limit);
+                listed
+            }
             Self::Multipart(_) => {
                 let mut axes: Vec<(String, Vec<String>)> = self
                     .multipart_values()
@@ -211,13 +221,19 @@ impl BlockDefinition {
     }
 
     /// Index into `variants` (from [`Self::variants`]) of the state a newly
-    /// picked block starts in: an unrotated variant, or the first multipart
-    /// combination that draws anything.
+    /// picked block starts in: an unrotated variant, straightened if it is a
+    /// stair, or the first multipart combination that draws anything.
     pub fn default_variant(&self, variants: &[BTreeMap<String, String>]) -> usize {
         match self {
-            Self::Variants(_) => self
+            Self::Variants(defined) => self
                 .variant_index(&BTreeMap::new())
-                .filter(|&index| index < variants.len())
+                .and_then(|index| {
+                    let mut start = defined[index].properties.clone();
+                    if has_stairs_structure(&start) {
+                        start.insert(SHAPE_PROPERTY.to_owned(), STAIR_STRAIGHT.to_owned());
+                    }
+                    variants.iter().position(|listed| *listed == start)
+                })
                 .unwrap_or(0),
             Self::Multipart(_) => variants
                 .iter()
@@ -263,6 +279,37 @@ impl BlockDefinition {
         }
         values
     }
+}
+
+/// Sorts the states of a stair so that those differing only in shape keep
+/// their place as a group and follow the order of [`STAIR_SHAPES`]. States of
+/// any other block are left as they are.
+fn order_stair_shapes(variants: &mut Vec<BTreeMap<String, String>>) {
+    if !variants.iter().all(has_stairs_structure) {
+        return;
+    }
+    let mut groups: Vec<BTreeMap<String, String>> = Vec::new();
+    let mut keyed: Vec<((usize, usize), BTreeMap<String, String>)> = variants
+        .drain(..)
+        .map(|variant| {
+            let mut rest = variant.clone();
+            rest.remove(SHAPE_PROPERTY);
+            let group = groups
+                .iter()
+                .position(|seen| *seen == rest)
+                .unwrap_or_else(|| {
+                    groups.push(rest);
+                    groups.len() - 1
+                });
+            let shape = STAIR_SHAPES
+                .iter()
+                .position(|shape| variant.get(SHAPE_PROPERTY).is_some_and(|own| own == shape))
+                .unwrap_or(STAIR_SHAPES.len());
+            ((group, shape), variant)
+        })
+        .collect();
+    keyed.sort_by_key(|(key, _)| *key);
+    variants.extend(keyed.into_iter().map(|(_, variant)| variant));
 }
 
 /// The values a multipart property can take, given the ones its conditions
@@ -390,6 +437,50 @@ mod tests {
             }}"#,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn stair_variants_list_outer_corners_before_inner_and_start_straight() {
+        // As in vanilla: keys in alphabetical order, the first unrotated
+        // variant an inner corner.
+        let stairs = BlockDefinition::from_json(
+            br#"{"variants": {
+                "facing=east,half=bottom,shape=inner_left": {"model": "inner", "y": 270},
+                "facing=east,half=bottom,shape=inner_right": {"model": "inner"},
+                "facing=east,half=bottom,shape=outer_left": {"model": "outer", "y": 270},
+                "facing=east,half=bottom,shape=outer_right": {"model": "outer"},
+                "facing=east,half=bottom,shape=straight": {"model": "stairs"},
+                "facing=north,half=bottom,shape=inner_left": {"model": "inner", "y": 180},
+                "facing=north,half=bottom,shape=straight": {"model": "stairs", "y": 270}
+            }}"#,
+        )
+        .unwrap();
+        let variants = stairs.variants(usize::MAX);
+        let listed: Vec<(&str, &str)> = variants
+            .iter()
+            .map(|variant| (variant["facing"].as_str(), variant["shape"].as_str()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("east", "straight"),
+                ("east", "outer_left"),
+                ("east", "outer_right"),
+                ("east", "inner_left"),
+                ("east", "inner_right"),
+                ("north", "straight"),
+                ("north", "inner_left"),
+            ]
+        );
+        assert_eq!(stairs.default_variant(&variants), 0);
+        // Other blocks keep the order of their file.
+        let axes: Vec<String> = log()
+            .variants(usize::MAX)
+            .iter()
+            .map(|variant| variant["axis"].clone())
+            .collect();
+        assert_eq!(axes, ["x", "y", "z"]);
+        assert_eq!(log().default_variant(&log().variants(usize::MAX)), 1);
     }
 
     fn fence() -> BlockDefinition {

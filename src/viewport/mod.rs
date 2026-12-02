@@ -3,7 +3,7 @@ mod key_events;
 pub mod raycast;
 
 use eframe::egui;
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 
 use camera::Camera;
 use key_events::{cursor_ndc, handle_input};
@@ -145,7 +145,11 @@ impl Viewport {
                 }
                 (Tool::Extend, Some(state)) => {
                     let cell = hit.placement_cell();
-                    history.execute(world, PlaceBlockFacing::new(cell, state, hit.face));
+                    // Without a pointer position the part is the middle one.
+                    let part = response.interact_pointer_pos().map_or(IVec3::ZERO, |pos| {
+                        hit.placement_part(hit_point(&self.camera, pos, rect, aspect, hit))
+                    });
+                    history.execute(world, PlaceBlockFacing::new(cell, state, hit.face, part));
                 }
                 (Tool::Place | Tool::Extend, None) => {}
             }
@@ -275,8 +279,20 @@ fn point_at(
     world: &World,
 ) -> Option<Vec3> {
     let hit = face_at(camera, pos, rect, aspect, world)?;
+    Some(hit_point(camera, pos, rect, aspect, hit))
+}
+
+/// The world point where the cursor ray through screen position `pos`
+/// crosses the plane of the face `hit`.
+fn hit_point(
+    camera: &Camera,
+    pos: egui::Pos2,
+    rect: egui::Rect,
+    aspect: f32,
+    hit: FaceHit,
+) -> Vec3 {
     let dir = camera.cursor_ray(cursor_ndc(rect, pos), aspect);
-    Some(hit.point_on_ray(camera.eye(), dir))
+    hit.point_on_ray(camera.eye(), dir)
 }
 
 #[cfg(test)]

@@ -360,6 +360,16 @@ and Duplicate tools ignore the ground.
     highlighted face: in its current variant (6.5), or with the Extend tool, with `facing` also
     set to the hit face. With Place, a full block clicked onto the ground goes in the cell below
     the ground (`y = -1`) instead; any other block goes on top of it.
+*   **Click** with Extend and a stair selected (a state with `facing`, `half` and a stair `shape`)
+    shapes the stair by where on the face the click lands. The new cell is cut into 3 × 3 × 3
+    parts; the click picks one of the 9 against the hit face:
+
+    | Part | Stair placed |
+    | --- | --- |
+    | Corner (8) | Outer corner with its raised quarter in that corner; `half` from the corner's height |
+    | Middle of a horizontal edge (8) | Straight, `facing` that edge; `half` from the edge's height |
+    | Middle of a vertical edge (4) | Inner corner around that edge; `half` unchanged |
+    | Middle of the face | The selected variant, unchanged |
 *   **Click** with Rotate turns the highlighted block about the axis through the hit face (6.6).
 *   **Click** with Variant changes the highlighted block to its next variant (6.8).
 *   **Click** with Push moves the highlighted block one cell away from the hit face, together
@@ -378,7 +388,7 @@ Each edit is a `Transaction`. `History` applies it, keeps the last `Config::undo
 | Transaction | Apply | Undo |
 | --- | --- | --- |
 | `PlaceBlock` | Place a block state in an empty cell | Remove it, if the cell still holds that state |
-| `PlaceBlockFacing` | `PlaceBlock` with `facing` set to the hit face | Same as `PlaceBlock` |
+| `PlaceBlockFacing` | `PlaceBlock` with `facing` set to the hit face, or a stair shaped by the clicked part (6.1) | Same as `PlaceBlock` |
 | `RemoveBlock` | Remove the block in a cell | Put it back, if the cell is still empty |
 | `ChangeVariant` | Replace a block's properties with those of another variant (6.8) or of the turned state (6.6) | Restore the state, if the cell still holds the changed one |
 | `PushBlocks` | Move a block and the row behind it one cell away from the hit face | Move them back, if each still holds its pushed block and the emptied cell is still empty |
@@ -415,6 +425,8 @@ it.
     multipart block the first combination that draws a model. A multipart block's `down`
     property varies slowest with `true` first, so it starts attached to the block below: a chorus
     plant starts as its core with an arm to the ground.
+*   A stair lists the shapes of each `facing` and `half` as `straight`, `outer_left`,
+    `outer_right`, `inner_left`, `inner_right`, and starts on `straight`.
 *   Properties hand-built geometry reads but the blockstate file does not list multiply the
     states, default value first: beds list `part=foot` and `part=head`.
 *   **Tab** moves to the next variant and **Shift+Tab** to the previous, wrapping. Both are
