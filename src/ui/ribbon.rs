@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 
-use crate::constants::{EXPORT_FILE_NAME, OBJ_EXPORT_FILE_NAME};
+use crate::constants::{EXPORT_FILE_NAME, GLB_EXPORT_FILE_NAME, OBJ_EXPORT_FILE_NAME};
 
 /// A File menu command the user picked a file for.
 pub enum Action {
@@ -10,6 +10,7 @@ pub enum Action {
     ImportNbt(PathBuf),
     ExportNbt(PathBuf),
     ExportObj(PathBuf),
+    ExportGlb(PathBuf),
 }
 
 /// Imports running in the background. Each disables its own menu entry and
@@ -64,6 +65,20 @@ pub fn show(ui: &mut egui::Ui, busy: Busy, needs_reimport: bool) -> Option<Actio
                     .save_file()
                 {
                     action = Some(Action::ExportObj(path));
+                }
+            }
+            if ui
+                .add_enabled(!busy.nbt, egui::Button::new("Export GLB"))
+                .clicked()
+            {
+                ui.close();
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Binary glTF", &["glb"])
+                    .set_title("Export GLB")
+                    .set_file_name(GLB_EXPORT_FILE_NAME)
+                    .save_file()
+                {
+                    action = Some(Action::ExportGlb(path));
                 }
             }
             if ui

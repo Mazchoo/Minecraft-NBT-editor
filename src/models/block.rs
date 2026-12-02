@@ -234,47 +234,9 @@ impl Face {
         })
     }
 
-    /// Rotate this face the same way geometry is rotated (X then Y, 90° steps).
+    /// Rotate this face the same way geometry is rotated.
     pub fn rotate(self, rotation: StateRotation) -> Self {
-        rotate_face_x(self, rotation.x()).rotate_y(rotation.y())
-    }
-
-    fn rotate_y(self, degrees: u16) -> Self {
-        match (self, degrees % 360) {
-            (face, 0) => face,
-            (Self::North, 90) => Self::East,
-            (Self::East, 90) => Self::South,
-            (Self::South, 90) => Self::West,
-            (Self::West, 90) => Self::North,
-            (Self::North, 180) => Self::South,
-            (Self::South, 180) => Self::North,
-            (Self::West, 180) => Self::East,
-            (Self::East, 180) => Self::West,
-            (Self::North, 270) => Self::West,
-            (Self::West, 270) => Self::South,
-            (Self::South, 270) => Self::East,
-            (Self::East, 270) => Self::North,
-            (face, _) => face,
-        }
-    }
-}
-
-fn rotate_face_x(face: Face, degrees: u16) -> Face {
-    match (face, degrees % 360) {
-        (face, 0) => face,
-        (Face::Down, 90) => Face::South,
-        (Face::South, 90) => Face::Up,
-        (Face::Up, 90) => Face::North,
-        (Face::North, 90) => Face::Down,
-        (Face::Down, 180) => Face::Up,
-        (Face::Up, 180) => Face::Down,
-        (Face::North, 180) => Face::South,
-        (Face::South, 180) => Face::North,
-        (Face::Down, 270) => Face::North,
-        (Face::North, 270) => Face::Up,
-        (Face::Up, 270) => Face::South,
-        (Face::South, 270) => Face::Down,
-        (face, _) => face,
+        self.after_geometry_rotation(rotation)
     }
 }
 
@@ -350,11 +312,15 @@ impl Block {
             resolved.parts.is_empty() || resolved.parts.iter().any(|part| !part.block_entity);
         let mut block_type =
             BlockType::classify(&name, resolved.parent_stem.as_deref(), has_geometry);
+        // The Rotate tool's free turn, applied to every part after its own
+        // rotation.
+        let turn = StateRotation::from_turn_property(&properties);
         if matches!(block_type, BlockType::Basic(_))
-            && resolved
-                .parts
-                .iter()
-                .any(|part| !orientation(part).0.is_identity())
+            && (!turn.is_identity()
+                || resolved
+                    .parts
+                    .iter()
+                    .any(|part| !orientation(part).0.is_identity()))
         {
             // Oriented cubes (e.g. `axis=x` pillars) take the general path in 5.6.
             block_type = BlockType::Elements;
@@ -430,6 +396,10 @@ impl Block {
                 rotation: StateRotation::IDENTITY,
                 uvlock: false,
             });
+        }
+
+        for part in &mut parts {
+            part.rotation = part.rotation.then(turn);
         }
 
         let covers = compute_covers(block_type, &parts);

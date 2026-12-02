@@ -74,6 +74,52 @@ impl BlockMesh {
     }
 }
 
+/// One drawn face of a block for [`drawn_faces`]: its texture and tint, and
+/// its four corners in a fixed order, each a position and a texture
+/// coordinate in whole steps.
+pub type DrawnFace = (u32, [u8; 4], [[i32; 5]; 4]);
+
+/// Steps per block of a [`DrawnFace`] position, and per texture of its
+/// texture coordinate.
+const DRAWN_FACE_STEPS: f32 = 1024.0;
+
+/// Every face `block` draws with nothing around it, in a fixed order, so two
+/// blocks that look the same give the same list whatever states, models and
+/// rotations they are made of. With `textured` false the texture coordinates
+/// are left out: the faces then tell where each texture is drawn but not
+/// which way up.
+pub fn drawn_faces(block: &Block, textured: bool) -> Vec<DrawnFace> {
+    // Textures are told apart by name, so no texture library is needed.
+    let tile_of = |texture: &str| {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        texture.hash(&mut hasher);
+        hasher.finish() as u32
+    };
+    let mut mesh = BlockMesh::unshaded();
+    mesh.place(block, IVec3::ZERO, tile_of, 0);
+    let step = |value: f32| (value * DRAWN_FACE_STEPS).round() as i32;
+    let mut faces: Vec<DrawnFace> = mesh
+        .vertices
+        .chunks_exact(4)
+        .map(|quad| {
+            let mut corners: [[i32; 5]; 4] = std::array::from_fn(|i| {
+                let [x, y, z] = quad[i].position.map(step);
+                let [u, v] = if textured {
+                    quad[i].uv.map(step)
+                } else {
+                    [0, 0]
+                };
+                [x, y, z, u, v]
+            });
+            corners.sort_unstable();
+            (quad[0].tile, quad[0].color, corners)
+        })
+        .collect();
+    faces.sort_unstable();
+    faces
+}
+
 fn emit_basic(
     mesh: &mut BlockMesh,
     block: &Block,

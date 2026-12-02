@@ -10,8 +10,9 @@ use key_events::{cursor_ndc, handle_input};
 
 use crate::block_models::ModelLibrary;
 use crate::config::Config;
-use crate::models::{Block, Face};
-use crate::rendering::{self, Highlight, Scene, SceneMesh};
+use crate::constants::{AXIS_PROPERTY, FACING_PROPERTY, ROTATION_PROPERTY};
+use crate::models::{Block, BlockType, Face, StateRotation};
+use crate::rendering::{self, Highlight, Scene, SceneMesh, drawn_faces};
 use crate::textures::TextureLibrary;
 use crate::transactions::{
     ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PushBlocks, RemoveBlock,
@@ -228,14 +229,95 @@ fn drawn(state: &BlockState, models: &ModelLibrary) -> Block {
     )
 }
 
-/// `state` turned about the axis through `about` ([`BlockState::rotated`]),
-/// starting from the orientation it is drawn in
-/// ([`BlockState::with_implicit_orientation`]).
+/// `state` after a quarter turn about the axis through `about`, clockwise as
+/// seen looking at that face. The turn is of the block as it is drawn, so it
+/// is always possible:
+///
+/// *   When another state of the block draws the turned block, that state
+///     is the result. The states tried are the block's variants, the state
+///     without each of `facing`, `axis` and `rotation`, and, for a block
+///     built by hand or one without a blockstate file, the state with those
+///     properties turned ([`BlockState::rotated`]). Of those that draw it
+///     exactly, the one that changes the fewest properties is taken.
+/// *   Failing that, a state that draws the same textures in the same places
+///     with only their direction differing is the result, when all such
+///     states are drawn the same and the turn moves a texture at all: a log
+///     on its side,
+///     or stairs whose variants keep the planks running one way.
+/// *   Otherwise the state keeps its properties and takes the turn as a free
+///     turn ([`BlockState::with_turn`]), which is drawn but is not a
+///     blockstate.
+///
+/// `None` only when the turned block is the state itself.
 fn rotated(state: &BlockState, about: Face, models: &ModelLibrary) -> Option<BlockState> {
-    let before = drawn(state, models);
-    state
-        .with_implicit_orientation(|candidate| drawn(candidate, models).draws_like(&before))
-        .rotated(about)
+    let free = state.with_turn(state.turn().then(StateRotation::quarter_turn(about)));
+    let target = drawn(&free, models);
+    let base = state.with_turn(StateRotation::IDENTITY);
+
+    // A block drawn from models has a variant for every state it can be
+    // in, so its properties are turned only when it has no blockstate file.
+    // A block built by hand (a chest, a head, a sign) reads `facing` and
+    // `rotation` without its file listing them.
+    let before = drawn(&base, models);
+    let from_models = matches!(
+        before.block_type(),
+        BlockType::Basic(_) | BlockType::Elements
+    );
+    let mut candidates: Vec<BlockState> = Vec::new();
+    if !from_models || !models.is_defined(&state.name) {
+        candidates.extend(
+            base.with_implicit_orientation(|candidate| {
+                drawn(candidate, models).draws_like(&before)
+            })
+            .rotated(about),
+        );
+    }
+    candidates.extend(models.states(&state.name).into_iter().map(|variant| {
+        let mut candidate = base.clone();
+        candidate.properties.extend(variant);
+        candidate
+    }));
+    for property in [FACING_PROPERTY, AXIS_PROPERTY, ROTATION_PROPERTY] {
+        let mut candidate = base.clone();
+        if candidate.properties.remove(property).is_some() {
+            candidates.push(candidate);
+        }
+    }
+    // Properties a candidate sets or changes, and ones it drops.
+    let changes = |candidate: &BlockState| {
+        let set = candidate
+            .properties
+            .iter()
+            .filter(|(name, value)| base.properties.get(*name) != Some(*value));
+        let dropped = base
+            .properties
+            .keys()
+            .filter(|name| !candidate.properties.contains_key(*name));
+        set.count() + dropped.count()
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    candidates.retain(|candidate| seen.insert(candidate.clone()));
+    candidates.sort_by_key(changes);
+
+    let matching = |textured: bool| {
+        let wanted = drawn_faces(&target, textured);
+        candidates
+            .iter()
+            .filter(move |candidate| drawn_faces(&drawn(candidate, models), textured) == wanted)
+    };
+    let exact = matching(true).next();
+    let alike = || {
+        let moved = drawn_faces(&target, false) != drawn_faces(&drawn(state, models), false);
+        let mut alike = matching(false);
+        let first = alike.next().filter(|_| moved)?;
+        // Several states count as one when they are drawn the same.
+        let faces = drawn_faces(&drawn(first, models), true);
+        alike
+            .all(|other| drawn_faces(&drawn(other, models), true) == faces)
+            .then_some(first)
+    };
+    let turned = exact.or_else(alike).cloned().unwrap_or(free);
+    (turned != *state).then_some(turned)
 }
 
 fn placement_hit(
@@ -367,7 +449,6 @@ mod tests {
             ("oak_sign", Face::Up, "rotation", "4"),
             ("creeper_wall_head", Face::Up, "facing", "east"),
             ("chest", Face::Down, "facing", "west"),
-            ("stone", Face::East, "facing", "north"),
         ] {
             assert_eq!(
                 rotated(&state(id, &[]), about, &models),
@@ -378,17 +459,104 @@ mod tests {
     }
 
     #[test]
-    fn a_block_turns_only_about_the_axis_through_the_hit_face() {
+    fn a_turn_no_state_draws_is_kept_as_a_free_turn() {
         let models = models();
-        // `rotation` is about the vertical: a side face does not turn it.
+        // `rotation` is about the vertical, so a head keeps its state when
+        // it is turned about a side and is drawn turned all the same.
+        let head = state("creeper_head", &[]);
         for about in [Face::North, Face::East, Face::South, Face::West] {
-            assert_eq!(rotated(&state("creeper_head", &[]), about, &models), None);
+            let turned = rotated(&head, about, &models).expect("always turns");
+            assert_eq!(turned.turn(), StateRotation::quarter_turn(about));
+            assert_eq!(turned.with_turn(StateRotation::IDENTITY), head);
+            assert!(!drawn(&turned, &models).draws_like(&drawn(&head, &models)));
         }
-        assert_eq!(rotated(&state("stone", &[]), Face::Up, &models), None);
+        // A block drawn from a model is not given a `facing` it does not
+        // have.
+        assert_eq!(
+            rotated(&state("stone", &[]), Face::East, &models),
+            Some(state("stone", &[("editor_turn", "north_down")]))
+        );
+        // A wall head hangs on a side: none of its states lies on its back.
         assert_eq!(
             rotated(&state("creeper_wall_head", &[]), Face::East, &models),
-            Some(state("creeper_wall_head", &[("facing", "down")]))
+            Some(state("creeper_wall_head", &[("editor_turn", "north_down")]))
         );
+    }
+
+    /// A library holding a door as in vanilla: a slab on the west side of
+    /// its cell with a variant for each sideways `facing`. The directory is
+    /// returned to be removed once the door has been drawn.
+    fn door_models() -> (ModelLibrary, std::path::PathBuf) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "minecraft-nbt-editor-viewport-door-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("door.json"),
+            r##"{"elements": [{"from": [0, 0, 0], "to": [3, 16, 16], "faces": {
+                "down": {"texture": "#edge"}, "up": {"texture": "#top"},
+                "north": {"texture": "#edge"}, "south": {"texture": "#edge"},
+                "west": {"texture": "#back"}, "east": {"texture": "#front"}
+            }}]}"##,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(crate::constants::MODELS_MANIFEST_FILE),
+            r#"{"door": {"file_name": "door.json", "parent": null,
+                "textures": {"edge": "edge", "top": "top", "back": "back", "front": "front"},
+                "elements_from": "door"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
+            r#"{"door": {"variants": [
+                {"properties": {"facing": "east"}, "apply": {"model": "door"}},
+                {"properties": {"facing": "south"}, "apply": {"model": "door", "y": 90}},
+                {"properties": {"facing": "west"}, "apply": {"model": "door", "y": 180}},
+                {"properties": {"facing": "north"}, "apply": {"model": "door", "y": 270}}
+            ]}}"#,
+        )
+        .unwrap();
+        (ModelLibrary::from_cache_dir(&dir), dir)
+    }
+
+    #[test]
+    fn a_door_takes_a_variant_about_the_vertical_and_a_free_turn_about_a_side() {
+        let (models, dir) = door_models();
+        let door = state("door", &[("facing", "east"), ("powered", "false")]);
+        let facing = |facing| state("door", &[("facing", facing), ("powered", "false")]);
+
+        // Clicked on its top: the variant that draws it turned.
+        assert_eq!(rotated(&door, Face::Up, &models), Some(facing("south")));
+        assert_eq!(rotated(&door, Face::Down, &models), Some(facing("north")));
+
+        // Clicked on its front or its edge: no variant lays a door flat or
+        // spins it, so it keeps its state and is drawn turned.
+        for about in [Face::East, Face::West, Face::North, Face::South] {
+            let mut turned = door.clone();
+            for quarter_turns in 1..=3 {
+                let next = rotated(&turned, about, &models).expect("always turns");
+                assert!(!next.turn().is_identity(), "{about:?} {quarter_turns}");
+                assert_eq!(next.with_turn(StateRotation::IDENTITY), door);
+                assert_ne!(
+                    drawn_faces(&drawn(&next, &models), true),
+                    drawn_faces(&drawn(&turned, &models), true)
+                );
+                turned = next;
+            }
+            // The fourth turn is back at the plain state.
+            assert_eq!(rotated(&turned, about, &models), Some(door.clone()));
+        }
+
+        // A door lying flat stands up again as the variant it is drawn as.
+        let flat = rotated(&door, Face::North, &models).unwrap();
+        let upright = rotated(&flat, Face::South, &models);
+        assert_eq!(upright, Some(door.clone()));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

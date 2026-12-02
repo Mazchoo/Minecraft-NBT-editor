@@ -248,7 +248,8 @@ An element is a box `from`–`to` with an optional rotation, up to six faces, an
 
 ### 5.6. Palette Property Transforms
 
-A part's `StateRotation { x, y }` (90° steps) and `uvlock` come from its blockstate (4.2).
+A part's `StateRotation` (one of the 24 quarter-turn orientations) and `uvlock` come from its
+blockstate's `x` and `y` (4.2), followed by the block's free turn, if it has one (6.6).
 
 When the block's definition reads neither `axis` nor `facing`, or the block has no definition,
 those properties turn every part instead:
@@ -437,8 +438,34 @@ it.
 
 ### 6.6. Rotation
 
-`BlockState::rotated(face)` turns a state a quarter turn about the axis through `face`, clockwise
-as seen looking at that face. Only the block's properties change:
+A click with the Rotate tool turns the block a quarter turn about the axis through the hit face,
+clockwise as seen looking at that face. The block is turned as it is drawn, so every block turns
+about every face. The result is the first of these that applies (`viewport::rotated`):
+
+1.  **A state that draws the turned block exactly** (`rendering::drawn_faces`: the same textures
+    in the same places, the same way up). The states tried are:
+    *   every variant of the block (6.5), over the block's other properties;
+    *   the state without each of `facing`, `axis` and `rotation`;
+    *   for a block built by hand (5.7) or one without a blockstate file, the state with its
+        properties turned (`BlockState::rotated`, below), from the orientation it is drawn in.
+
+    Of those that match, the one that changes the fewest properties is taken.
+2.  **A state that draws the same textures in the same places**, only their direction
+    differing, when every such state is drawn the same and the turn moves a texture at all. A log
+    tipped on its side becomes `axis=x`; stairs turned about the vertical take the next `facing`
+    although their variants keep the planks running one way.
+3.  **A free turn.** The state keeps its properties and gains `editor_turn`
+    (`constants::TURN_PROPERTY`), the faces its top and north side now point to, as
+    `{top}_{north}`: a door laid flat, a barrel spun on its end, a chest on its side.
+
+*   A free turn is applied to every part after the part's own rotation (5.6). Free turns add up,
+    and a turn that brings the block back to how a state draws it removes the property.
+*   `editor_turn` is not a blockstate property. Exported NBT leaves it out, so Minecraft sees the
+    block as its state without the free turn; OBJ and GLB exports draw it turned.
+*   The change is a `ChangeVariant` transaction.
+
+`BlockState::rotated(face)` turns a state's properties a quarter turn about the axis through
+`face`:
 
 | Property | Turned value |
 | --- | --- |
@@ -449,18 +476,12 @@ as seen looking at that face. Only the block's properties change:
 
 *   A turn that would move a side value to a side the state has no property for is not possible.
 *   When the quarter turn is not possible or changes nothing, the half turn is taken, then the
-    three-quarter turn. When none changes the state, nothing happens.
-*   The turned value is not checked against the block's blockstate file.
-
-The Rotate tool turns the block about the axis through the hit face, from the orientation it is
-drawn in:
-
+    three-quarter turn. The Rotate tool takes the result only when it draws the turned block.
 *   A state may leave out `rotation` or `facing` although the block is drawn by them. Each missing
-    one is written out when some value of it changes how the block is drawn
+    one is written out first when some value of it changes how the block is drawn
     (`Block::draws_like`), as the value that draws it the same
     (`BlockState::with_implicit_orientation`). `rotation` tries 0, 4, 8, 12; `facing` tries
     `constants::IMPLICIT_FACINGS` in order.
-*   The change is a `ChangeVariant` transaction.
 
 ### 6.7. Flipping
 
@@ -470,6 +491,7 @@ to `face`, so `face` and its opposite swap. Only the block's properties change:
 | Property | Flipped value |
 | --- | --- |
 | `facing` | reversed when on the flip axis |
+| `editor_turn` | the free turn (6.6) mirrored across the flip plane |
 | `axis` | unchanged |
 | `rotation` | `16 - r` across `East`/`West`, `8 - r` (mod 16) across `North`/`South`, unchanged across `Up`/`Down` |
 | `north`, `east`, `south`, `west`, `up`, `down` | the two values on the flip axis swap |

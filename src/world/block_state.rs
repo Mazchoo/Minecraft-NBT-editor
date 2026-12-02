@@ -6,9 +6,10 @@ use crate::constants::{
     AXIS_PROPERTY, DEFAULT_NAMESPACE, FACING_PROPERTY, FLIPPED_VALUES, HALF_BOTTOM, HALF_PROPERTY,
     HALF_TOP, IMPLICIT_FACINGS, ROTATION_PROPERTY, ROTATION_STEPS, SHAPE_PROPERTY,
     STAIR_INNER_LEFT, STAIR_INNER_RIGHT, STAIR_OUTER_LEFT, STAIR_OUTER_RIGHT, STAIR_STRAIGHT,
+    TURN_PROPERTY,
 };
-use crate::models::Face;
 use crate::models::has_stairs_structure::has_stairs_structure;
+use crate::models::{Face, StateRotation};
 
 /// One entry of a structure's `palette`: the block's `Name` and `Properties`,
 /// exactly as they are written to the NBT file.
@@ -52,6 +53,23 @@ impl BlockState {
                 name: self.name.clone(),
                 properties,
             })
+    }
+
+    /// The free turn the Rotate tool gave this block ([`TURN_PROPERTY`]).
+    pub fn turn(&self) -> StateRotation {
+        StateRotation::from_turn_property(&self.properties)
+    }
+
+    /// This state with its free turn set to `turn`.
+    pub fn with_turn(&self, turn: StateRotation) -> Self {
+        let mut out = self.clone();
+        if turn.is_identity() {
+            out.properties.remove(TURN_PROPERTY);
+        } else {
+            out.properties
+                .insert(TURN_PROPERTY.to_owned(), turn.turn_value());
+        }
+        out
     }
 
     /// This state with the orientation it is drawn in written out. A state
@@ -155,8 +173,8 @@ impl BlockState {
 
 /// `properties` flipped across the plane parallel to `across`. `facing` and
 /// properties named after a face take the mirrored face, `rotation` is
-/// reflected about the flip axis, and [`FLIPPED_VALUES`] swap. `axis` is
-/// unchanged. `None` when a face property would land on a face the state has
+/// reflected about the flip axis, a free turn is mirrored, and
+/// [`FLIPPED_VALUES`] swap. `axis` is unchanged. `None` when a face property would land on a face the state has
 /// no property for.
 fn mirrored(
     properties: &BTreeMap<String, String>,
@@ -198,6 +216,10 @@ fn mirrored(
             }
             out.insert(target.to_owned(), value.clone());
         }
+    }
+    if properties.contains_key(TURN_PROPERTY) {
+        let turn = StateRotation::from_turn_property(properties).mirrored_across(across);
+        out.insert(TURN_PROPERTY.to_owned(), turn.turn_value());
     }
     let axis = across.axis_name();
     for (axes, property, a, b) in FLIPPED_VALUES {
@@ -413,6 +435,22 @@ mod tests {
         assert_eq!(state(&[("facing", "up")]).rotated(Face::Up), None);
         assert_eq!(state(&[("facing", "west")]).rotated(Face::East), None);
         assert_eq!(state(&[]).rotated(Face::Up), None);
+    }
+
+    #[test]
+    fn a_free_turn_is_kept_as_a_property_and_mirrors_with_the_block() {
+        let plain = state(&[("facing", "north")]);
+        assert_eq!(plain.turn(), StateRotation::IDENTITY);
+        let quarter = StateRotation::quarter_turn(Face::East);
+        let turned = plain.with_turn(quarter);
+        assert_eq!(turned.properties[TURN_PROPERTY], "north_down");
+        assert_eq!(turned.turn(), quarter);
+        // Four quarter turns are no turn, and no turn is not written.
+        let full = quarter.then(quarter).then(quarter).then(quarter);
+        assert_eq!(turned.with_turn(full), plain);
+        // Mirrored north-south, a turn about east runs the other way.
+        let mirrored = turned.flipped(Face::North).unwrap();
+        assert_eq!(mirrored.turn(), StateRotation::quarter_turn(Face::West));
     }
 
     #[test]

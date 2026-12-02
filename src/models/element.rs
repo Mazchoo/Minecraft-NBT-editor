@@ -2,12 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 
 use super::block::Face;
 use crate::constants::{
     AGE_PROPERTY, FOLIAGE_TINT, GRASS_TINT, LILY_PAD_TINT, NO_TINT, POWER_PROPERTY, STEM_TINTS,
-    WATER_TINT,
+    TURN_PROPERTY, WATER_TINT,
 };
 use crate::custom_block_keys::CustomBlockKey;
 
@@ -48,11 +48,19 @@ pub struct ElementFace {
     tint_index: Option<u8>,
 }
 
-/// Orientation from NBT palette properties, in 90 degree steps about the block centre.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Orientation of a part, in 90 degree steps about the block centre: one of
+/// the 24 ways to turn a cube. Two rotations are equal when they turn the
+/// block the same way, however they were built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StateRotation {
-    x: u16,
-    y: u16,
+    /// Where the model's +X, +Y and +Z directions point after the rotation.
+    axes: [IVec3; 3],
+}
+
+impl Default for StateRotation {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
 }
 
 impl Element {
@@ -206,30 +214,80 @@ impl ElementFace {
 }
 
 impl StateRotation {
-    pub const IDENTITY: Self = Self { x: 0, y: 0 };
+    pub const IDENTITY: Self = Self {
+        axes: [IVec3::X, IVec3::Y, IVec3::Z],
+    };
 
+    /// A blockstate's model rotation in degrees: X first, then Y.
     pub fn new(x: u16, y: u16) -> Self {
-        Self { x, y }
+        Self::of(|v| rotate_y_steps(rotate_x_steps(v, x), y))
     }
 
-    pub fn x(self) -> u16 {
-        self.x
+    /// The rotation that moves each direction as `turn` does.
+    fn of(turn: impl Fn(Vec3) -> Vec3) -> Self {
+        Self {
+            axes: Self::IDENTITY
+                .axes
+                .map(|axis| turn(axis.as_vec3()).round().as_ivec3()),
+        }
     }
 
-    pub fn y(self) -> u16 {
-        self.y
+    /// A quarter turn about the axis through `about`, clockwise as seen
+    /// looking at that face from outside the block ([`Face::turned_about`]).
+    pub fn quarter_turn(about: Face) -> Self {
+        let n = about.offset().as_vec3();
+        Self::of(|v| v.cross(n) + n * n.dot(v))
+    }
+
+    /// This rotation followed by `next`.
+    pub fn then(self, next: Self) -> Self {
+        Self::of(|v| next.turn(self.turn(v)))
+    }
+
+    /// This rotation as it looks mirrored across the plane through the block
+    /// centre parallel to `across`.
+    pub fn mirrored_across(self, across: Face) -> Self {
+        let n = across.offset().as_vec3();
+        let mirror = |v: Vec3| v - 2.0 * n * n.dot(v);
+        Self::of(|v| mirror(self.turn(mirror(v))))
+    }
+
+    /// The rotation written as [`Self::turn_value`]. `None` when `value` is
+    /// not one.
+    pub fn from_turn_value(value: &str) -> Option<Self> {
+        let (up, north) = value.split_once('_')?;
+        let up = Face::from_name(up)?.offset();
+        let north = Face::from_name(north)?.offset();
+        if up.dot(north) != 0 {
+            return None;
+        }
+        Some(Self {
+            axes: [up.cross(-north), up, -north],
+        })
+    }
+
+    /// The faces the model's top and north side point to after the rotation,
+    /// as `{top}_{north}`: `up_north` for no rotation.
+    pub fn turn_value(self) -> String {
+        let face = |direction: IVec3| {
+            Face::ALL
+                .into_iter()
+                .find(|face| face.offset() == direction)
+                .map_or("", Face::name)
+        };
+        format!("{}_{}", face(self.axes[1]), face(-self.axes[2]))
     }
 
     pub fn is_identity(self) -> bool {
-        self.x % 360 == 0 && self.y % 360 == 0
+        self == Self::IDENTITY
     }
 
     /// Derives orientation from common palette properties (`axis`, `facing`).
     pub fn from_properties(properties: &BTreeMap<String, String>) -> Self {
         if let Some(axis) = properties.get("axis") {
             return match axis.as_str() {
-                "x" => Self { x: 90, y: 90 },
-                "z" => Self { x: 90, y: 0 },
+                "x" => Self::new(90, 90),
+                "z" => Self::new(90, 0),
                 _ => Self::IDENTITY,
             };
         }
@@ -237,23 +295,34 @@ impl StateRotation {
         // rests against the neighbour on the opposite side.
         if let Some(facing) = properties.get(crate::constants::FACING_PROPERTY) {
             return match facing.as_str() {
-                "down" => Self { x: 180, y: 0 },
-                "north" => Self { x: 90, y: 0 },
-                "east" => Self { x: 90, y: 90 },
-                "south" => Self { x: 90, y: 180 },
-                "west" => Self { x: 90, y: 270 },
+                "down" => Self::new(180, 0),
+                "north" => Self::new(90, 0),
+                "east" => Self::new(90, 90),
+                "south" => Self::new(90, 180),
+                "west" => Self::new(90, 270),
                 _ => Self::IDENTITY,
             };
         }
         Self::IDENTITY
     }
 
-    /// Rotates `point` about the block centre `(8, 8, 8)`, X first then Y.
+    /// The free turn the Rotate tool wrote to `properties`
+    /// ([`TURN_PROPERTY`]), or none.
+    pub fn from_turn_property(properties: &BTreeMap<String, String>) -> Self {
+        properties
+            .get(TURN_PROPERTY)
+            .and_then(|value| Self::from_turn_value(value))
+            .unwrap_or(Self::IDENTITY)
+    }
+
+    /// Turns the direction `v`.
+    fn turn(self, v: Vec3) -> Vec3 {
+        self.axes[0].as_vec3() * v.x + self.axes[1].as_vec3() * v.y + self.axes[2].as_vec3() * v.z
+    }
+
+    /// Rotates `point` about the block centre `(8, 8, 8)`.
     pub fn apply(self, point: Vec3) -> Vec3 {
-        let mut q = point - Vec3::splat(8.0);
-        q = rotate_x_steps(q, self.x);
-        q = rotate_y_steps(q, self.y);
-        q + Vec3::splat(8.0)
+        self.turn(point - Vec3::splat(8.0)) + Vec3::splat(8.0)
     }
 }
 

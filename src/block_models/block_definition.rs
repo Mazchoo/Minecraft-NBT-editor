@@ -74,6 +74,16 @@ impl AppliedModel {
     }
 }
 
+impl Variant {
+    /// Whether the state with `properties` has every value this variant is
+    /// for.
+    fn names(&self, properties: &BTreeMap<String, String>) -> bool {
+        self.properties
+            .iter()
+            .all(|(name, value)| properties.get(name) == Some(value))
+    }
+}
+
 impl Condition {
     fn holds(&self, properties: &BTreeMap<String, String>) -> bool {
         match self {
@@ -246,12 +256,9 @@ impl BlockDefinition {
         let Self::Variants(variants) = self else {
             return None;
         };
-        let exact = variants.iter().position(|variant| {
-            variant
-                .properties
-                .iter()
-                .all(|(name, value)| properties.get(name) == Some(value))
-        });
+        let exact = variants
+            .iter()
+            .position(|variant| variant.names(properties));
         if exact.is_some() {
             return exact;
         }

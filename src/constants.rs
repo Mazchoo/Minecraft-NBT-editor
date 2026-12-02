@@ -56,6 +56,12 @@ pub const IMPLICIT_FACINGS: [&str; 6] = ["north", "east", "south", "west", "up",
 /// the vertical, clockwise from above.
 pub const ROTATION_PROPERTY: &str = "rotation";
 
+/// Property the editor adds to a block the Rotate tool turned to an
+/// orientation none of its states draws: the faces its top and north side
+/// point to, as `{top}_{north}`. It is not a blockstate property and is left
+/// out of exported NBT.
+pub const TURN_PROPERTY: &str = "editor_turn";
+
 /// Number of values [`ROTATION_PROPERTY`] takes for a full turn.
 pub const ROTATION_STEPS: u8 = 16;
 
@@ -343,13 +349,46 @@ pub const OBJ_MATERIAL_EXTENSION: &str = "mtl";
 /// Added to the OBJ file's stem to name the folder its textures are written to.
 pub const OBJ_TEXTURES_DIR_SUFFIX: &str = "_textures";
 
-/// Material name of faces drawn with the missing texture.
-pub const OBJ_MISSING_MATERIAL_NAME: &str = "missing";
+/// File name suggested when exporting a GLB model.
+pub const GLB_EXPORT_FILE_NAME: &str = "structure.glb";
 
-/// Steps per block that OBJ positions and texture coordinates are rounded
-/// to. Vertices that round to the same step are written once.
-pub const OBJ_UNITS_PER_BLOCK: f64 = 100_000.0;
+/// First four bytes of a GLB file: `glTF`.
+pub const GLB_MAGIC: u32 = 0x4654_6C67;
+
+/// Version of the GLB container written.
+pub const GLB_VERSION: u32 = 2;
+
+/// Type of the GLB chunk holding the glTF JSON: `JSON`.
+pub const GLB_JSON_CHUNK: u32 = 0x4E4F_534A;
+
+/// Type of the GLB chunk holding the binary buffer: `BIN`.
+pub const GLB_BIN_CHUNK: u32 = 0x004E_4942;
+
+/// Byte boundary GLB chunks and the buffer views in them are padded to.
+pub const GLB_ALIGNMENT: usize = 4;
+
+/// glTF component type of a 32-bit float.
+pub const GLTF_FLOAT: u32 = 5126;
+
+/// glTF component type of an unsigned 32-bit integer.
+pub const GLTF_UNSIGNED_INT: u32 = 5125;
+
+/// glTF buffer view target for vertex attributes.
+pub const GLTF_ARRAY_BUFFER: u32 = 34962;
+
+/// glTF buffer view target for vertex indices.
+pub const GLTF_ELEMENT_ARRAY_BUFFER: u32 = 34963;
+
+/// glTF sampler filter that takes the nearest pixel, keeping textures sharp.
+pub const GLTF_NEAREST: u32 = 9728;
+
+/// Material name of faces drawn with the missing texture in a model export.
+pub const MODEL_MISSING_MATERIAL_NAME: &str = "missing";
+
+/// Steps per block that exported positions and texture coordinates are
+/// rounded to. Vertices that round to the same step are written once.
+pub const MODEL_UNITS_PER_BLOCK: f64 = 100_000.0;
 
 /// How far, in blocks, a vertex may be from a side of its cell and still
 /// count as lying on it.
-pub const OBJ_SIDE_TOLERANCE: f32 = 1e-4;
+pub const MODEL_SIDE_TOLERANCE: f32 = 1e-4;

@@ -262,10 +262,15 @@ impl App {
     /// Writes the surface of the world seen from outside to `path` as an OBJ
     /// model.
     fn export_obj(&self, path: &Path) {
-        match export::obj::save(&self.world, &self.models, &self.textures, path) {
-            Ok(faces) => log::info!("exported {faces} faces to {}", path.display()),
-            Err(err) => log::error!("failed to export {}: {err}", path.display()),
-        }
+        let result = export::obj::save(&self.world, &self.models, &self.textures, path);
+        log_model_export(result, path);
+    }
+
+    /// Writes the surface of the world seen from outside to `path` as a GLB
+    /// model.
+    fn export_glb(&self, path: &Path) {
+        let result = export::glb::save(&self.world, &self.models, &self.textures, path);
+        log_model_export(result, path);
     }
 
     /// Ctrl+Z undoes the last transaction. Left to the focused widget while
@@ -306,6 +311,15 @@ impl App {
         if viewport::key_pressed(ui, egui::Key::E) {
             self.active_tool = Tool::Extend;
         }
+    }
+}
+
+/// Logs how exporting a model to `path` went. `result` holds the number of
+/// faces written.
+fn log_model_export(result: std::io::Result<usize>, path: &Path) {
+    match result {
+        Ok(faces) => log::info!("exported {faces} faces to {}", path.display()),
+        Err(err) => log::error!("failed to export {}: {err}", path.display()),
     }
 }
 
@@ -371,6 +385,7 @@ impl eframe::App for App {
                 Some(ribbon::Action::ImportNbt(path)) => self.start_nbt_import(path),
                 Some(ribbon::Action::ExportNbt(path)) => self.export_nbt(&path),
                 Some(ribbon::Action::ExportObj(path)) => self.export_obj(&path),
+                Some(ribbon::Action::ExportGlb(path)) => self.export_glb(&path),
                 None => return,
             }
             ui.ctx().request_repaint();

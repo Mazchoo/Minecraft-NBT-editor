@@ -279,6 +279,17 @@ impl ModelLibrary {
         (variants, start)
     }
 
+    /// Whether the block `name`, a namespaced block id, has a blockstate
+    /// definition.
+    pub fn is_defined(&self, name: &str) -> bool {
+        self.definitions.contains_key(&asset_stem(name))
+    }
+
+    /// The [`Self::variants`] of the block `name`, a namespaced block id.
+    pub fn states(&self, name: &str) -> Vec<BTreeMap<String, String>> {
+        self.variants(&asset_stem(name)).0
+    }
+
     /// The properties of the state after the one with `properties` in the
     /// [`Self::variants`] of block `name`, wrapping. Properties the variants
     /// do not list are kept. A state that matches no variant goes to the
