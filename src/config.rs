@@ -75,7 +75,12 @@ impl Config {
     /// rectangle on, and on the rectangle a second click would fill.
     pub const HIGHLIGHT_SQUARE_COLOR: [f32; 4] = [0.2, 0.9, 0.8, 0.45];
 
-    /// Longest side, in blocks, of a rectangle the Square tool fills.
+    /// RGBA colour of the overlay on the face the Oval tool would start an
+    /// oval on, and on the oval a second click would fill.
+    pub const HIGHLIGHT_OVAL_COLOR: [f32; 4] = [0.95, 0.35, 0.35, 0.45];
+
+    /// Longest side, in blocks, of a rectangle the Square tool fills, and of
+    /// the rectangle around an oval the Oval tool fills.
     pub const MAX_SQUARE_SIDE: i32 = 128;
 
     /// Distance, in blocks, the placement overlay floats above the face it

@@ -22,10 +22,13 @@ pub enum Tool {
     /// Fills a flat rectangle with the selected block: one click sets a
     /// corner, a second sets the opposite corner and places it.
     Square,
+    /// Fills a flat oval with the selected block: set out like
+    /// [`Tool::Square`], it is the oval inscribed in that rectangle.
+    Oval,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 8] = [
+    pub const ALL: [Tool; 9] = [
         Tool::Place,
         Tool::Extend,
         Tool::Rotate,
@@ -34,6 +37,7 @@ impl Tool {
         Tool::Flip,
         Tool::Duplicate,
         Tool::Square,
+        Tool::Oval,
     ];
 
     pub fn name(self) -> &'static str {
@@ -46,6 +50,7 @@ impl Tool {
             Tool::Flip => "Flip",
             Tool::Duplicate => "Duplicate",
             Tool::Square => "Square",
+            Tool::Oval => "Oval",
         }
     }
 
@@ -60,7 +65,13 @@ impl Tool {
             Tool::Flip => "F",
             Tool::Duplicate => "G",
             Tool::Square => "H",
+            Tool::Oval => "J",
         }
+    }
+
+    /// Whether the tool fills an area set out with two clicks.
+    pub fn fills_area(self) -> bool {
+        matches!(self, Tool::Square | Tool::Oval)
     }
 
     /// Whether the tool acts on existing blocks only, so ignores the ground.

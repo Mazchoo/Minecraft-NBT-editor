@@ -15,7 +15,8 @@ use crate::models::{Block, BlockType, Face, StateRotation};
 use crate::rendering::{self, Highlight, Scene, SceneMesh, drawn_faces};
 use crate::textures::TextureLibrary;
 use crate::transactions::{
-    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PlaceSquare, PushBlocks, RemoveBlock,
+    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PlaceOval, PlaceSquare, PushBlocks,
+    RemoveBlock,
 };
 use crate::ui::left_panel::Tool;
 use crate::world::{BlockState, World};
@@ -28,9 +29,10 @@ pub struct Viewport {
     orbit_pivot: Option<Vec3>,
     /// Block meshes of the world being shown.
     scene_mesh: SceneMesh,
-    /// The face the Square tool's first click landed on, while it waits for
-    /// the second. The rectangle lies in that face's plane.
-    square_anchor: Option<FaceHit>,
+    /// The face the first click of the Square or Oval tool landed on, and
+    /// which of the two it was, while it waits for the second. The
+    /// rectangle lies in that face's plane.
+    square_anchor: Option<(Tool, FaceHit)>,
 }
 
 impl Viewport {
@@ -100,29 +102,33 @@ impl Viewport {
             self.orbit_pivot = None;
         }
 
-        // The Square tool's rectangle is dropped by Escape, a right click,
-        // or leaving the tool.
+        // The rectangle of the Square or Oval tool is dropped by Escape, a
+        // right click, or leaving the tool.
         let square_cancelled = self.square_anchor.is_some()
             && (response.secondary_clicked() || key_pressed(ui, egui::Key::Escape));
-        if square_cancelled || tool != Tool::Square {
+        if square_cancelled
+            || self
+                .square_anchor
+                .is_some_and(|(started, _)| started != tool)
+        {
             self.square_anchor = None;
         }
         // The rectangle's second corner follows the cursor across the plane
         // of the first click's face, over blocks and empty space alike.
-        let square_corner = self.square_anchor.and_then(|anchor| {
+        let square_corner = self.square_anchor.and_then(|(_, anchor)| {
             let pos = pointer_pos(&response).filter(|pos| rect.contains(*pos))?;
             let dir = self.camera.cursor_ray(cursor_ndc(rect, pos), aspect);
             let corner = anchor.layer_cell_on_ray(self.camera.eye(), dir)?;
             let reach = IVec3::splat(Config::MAX_SQUARE_SIDE - 1);
             Some(corner.clamp(anchor.cell - reach, anchor.cell + reach))
         });
-        if tool == Tool::Square
+        if tool.fills_area()
             && response.clicked()
             && let Some(state) = selected_state
         {
             match (self.square_anchor, square_corner) {
-                (None, _) => self.square_anchor = hit,
-                (Some(anchor), Some(corner)) => {
+                (None, _) => self.square_anchor = hit.map(|hit| (tool, hit)),
+                (Some((_, anchor)), Some(corner)) => {
                     // As with Place, full blocks started on the ground sink
                     // into the cells below it, and so does any block when
                     // the ground is seen from underneath; anything else
@@ -134,10 +140,12 @@ impl Viewport {
                     } else {
                         anchor.face.offset()
                     };
-                    history.execute(
-                        world,
-                        PlaceSquare::new(anchor.cell + lift, corner + lift, state.clone()),
-                    );
+                    let (from, to) = (anchor.cell + lift, corner + lift);
+                    if tool == Tool::Oval {
+                        history.execute(world, PlaceOval::new(from, to, state.clone()));
+                    } else {
+                        history.execute(world, PlaceSquare::new(from, to, state.clone()));
+                    }
                     self.square_anchor = None;
                 }
                 // The cursor is off the rectangle's plane: keep waiting.
@@ -148,7 +156,7 @@ impl Viewport {
         {
             match (tool, selected_state.cloned()) {
                 // Handled above.
-                (Tool::Square, _) => {}
+                (Tool::Square | Tool::Oval, _) => {}
                 (Tool::Rotate, _) => {
                     let turned = world
                         .get(hit.cell)
@@ -226,18 +234,21 @@ impl Viewport {
                 view_proj: self.camera.view_proj(aspect),
                 mesh_updates: self.scene_mesh.updates(),
                 grid_bounds: world.grid_bounds(),
-                // A rectangle being set out replaces the face under the
-                // cursor; until the cursor is on its plane it is one cell.
+                // A rectangle or oval being set out replaces the face under
+                // the cursor; until the cursor is on its plane it is one
+                // cell.
                 highlight: self
                     .square_anchor
-                    .map(|anchor| (anchor, square_corner.unwrap_or(anchor.cell)))
+                    .map(|(_, anchor)| (anchor, square_corner.unwrap_or(anchor.cell)))
                     .or(hit.map(|hit| (hit, hit.cell)))
                     .map(|(from, to)| Highlight {
                         cell: from.cell,
                         to,
                         face: from.face,
+                        oval: tool == Tool::Oval,
                         color: match tool {
                             Tool::Square => Config::HIGHLIGHT_SQUARE_COLOR,
+                            Tool::Oval => Config::HIGHLIGHT_OVAL_COLOR,
                             Tool::Place => Config::HIGHLIGHT_COLOR,
                             Tool::Extend => Config::HIGHLIGHT_FACING_COLOR,
                             Tool::Rotate => Config::HIGHLIGHT_ROTATE_COLOR,

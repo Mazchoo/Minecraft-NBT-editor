@@ -10,6 +10,7 @@ mod import;
 mod models;
 mod nbt;
 mod rendering;
+mod shapes;
 mod textures;
 mod transactions;
 mod ui;

@@ -2,11 +2,16 @@ use eframe::egui;
 use eframe::egui_wgpu::{self, RenderState, wgpu};
 use glam::Mat4;
 
+use crate::config::Config;
 use crate::constants;
 use crate::models::Face;
 
-use super::common::face_triangles;
+use super::common::{face_triangles, oval_face_triangles};
 use super::grid_mesh::Vertex;
+
+/// Most vertices an overlay has: two triangles for each run of cells of the
+/// largest oval, which lies flat so has a run for each cell of one side.
+const MAX_VERTICES: usize = 6 * Config::MAX_SQUARE_SIDE as usize;
 
 /// GPU resources for the placement-target face overlay.
 pub struct HighlightRenderer {
@@ -58,7 +63,7 @@ impl HighlightRenderer {
 
         let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("highlight_vertices"),
-            size: (std::mem::size_of::<Vertex>() * 6) as u64,
+            size: (std::mem::size_of::<Vertex>() * MAX_VERTICES) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -130,13 +135,15 @@ pub struct HighlightCallback {
 }
 
 /// A block face to overlay, and the overlay's RGBA colour. The overlay covers
-/// that face of the whole box of cells between `cell` and `to`.
+/// that face of the whole box of cells between `cell` and `to`, or with
+/// `oval` set, of the cells of the oval inscribed in that box.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Highlight {
     pub cell: glam::IVec3,
     /// Opposite corner cell of the box; `cell` itself for a single block.
     pub to: glam::IVec3,
     pub face: Face,
+    pub oval: bool,
     pub color: [f32; 4],
 }
 
@@ -162,9 +169,15 @@ impl egui_wgpu::CallbackTrait for HighlightCallback {
                 cell,
                 to,
                 face,
+                oval,
                 color,
             }) => {
-                let vertices = face_triangles(face, cell, to, color);
+                let mut vertices = if oval {
+                    oval_face_triangles(face, cell, to, color)
+                } else {
+                    face_triangles(face, cell, to, color).to_vec()
+                };
+                vertices.truncate(MAX_VERTICES);
                 queue.write_buffer(&renderer.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
                 renderer.vertex_count = vertices.len() as u32;
             }
