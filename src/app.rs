@@ -287,9 +287,12 @@ impl App {
     }
 
     /// P switches to the Place tool, E to the Extend tool, R to the Rotate
-    /// tool, V to the Variant tool, T to the Push tool, F to the Flip tool
-    /// and G to the Duplicate tool.
+    /// tool, V to the Variant tool, T to the Push tool, F to the Flip tool,
+    /// G to the Duplicate tool and H to the Square tool.
     fn handle_tool_shortcuts(&mut self, ui: &egui::Ui) {
+        if viewport::key_pressed(ui, egui::Key::H) {
+            self.active_tool = Tool::Square;
+        }
         if viewport::key_pressed(ui, egui::Key::G) {
             self.active_tool = Tool::Duplicate;
         }

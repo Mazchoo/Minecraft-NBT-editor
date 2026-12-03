@@ -350,12 +350,12 @@ the ray reaches no block. The hit face is highlighted: `Config::HIGHLIGHT_COLOR`
 tool, `Config::HIGHLIGHT_FACING_COLOR` with the Extend tool, `Config::HIGHLIGHT_ROTATE_COLOR` with
 the Rotate tool, `Config::HIGHLIGHT_VARIANT_COLOR` with the Variant tool,
 `Config::HIGHLIGHT_PUSH_COLOR` with the Push tool, `Config::HIGHLIGHT_FLIP_COLOR` with the Flip
-tool, `Config::HIGHLIGHT_DUPLICATE_COLOR` with the Duplicate tool. The Rotate, Variant, Push, Flip
-and Duplicate tools ignore the ground.
+tool, `Config::HIGHLIGHT_DUPLICATE_COLOR` with the Duplicate tool, `Config::HIGHLIGHT_SQUARE_COLOR`
+with the Square tool. The Rotate, Variant, Push, Flip and Duplicate tools ignore the ground.
 
 *   **P** switches to the Place tool, **E** to the Extend tool, **R** to the Rotate tool, **V**
-    to the Variant tool, **T** to the Push tool, **F** to the Flip tool and **G** to the Duplicate
-    tool. The hotbar shows the active tool at its left end. The keys are ignored while a text field
+    to the Variant tool, **T** to the Push tool, **F** to the Flip tool, **G** to the Duplicate
+    tool and **H** to the Square tool. The hotbar shows the active tool at its left end. The keys are ignored while a text field
     has keyboard focus.
 *   **Click** with Place or Extend places the selected block in the empty cell outside the
     highlighted face: in its current variant (6.5), or with the Extend tool, with `facing` also
@@ -379,6 +379,14 @@ and Duplicate tools ignore the ground.
     empty cell outside it (6.7). The original is unchanged. It is a `PlaceBlock`.
 *   **Click** with Duplicate places a copy of the highlighted block, in the same state, in the
     empty cell outside the highlighted face. It is a `PlaceBlock`.
+*   **Click** with Square sets the first corner of a rectangle on the highlighted face. The
+    rectangle lies in that face's plane; its opposite corner follows the cursor across the plane,
+    over blocks and empty space alike, and the highlight covers the whole rectangle, at most
+    `Config::MAX_SQUARE_SIDE` blocks a side. A second click fills it with the selected block as
+    one `PlaceBlocks`: in the cells outside the face, or, for a full block started on the ground,
+    in the cells below the ground, as with Place. Any block started on the ground while the camera
+    is beneath it also goes in the cells below the ground. Occupied cells are kept. Escape, a right click
+    or changing tool drops the rectangle instead.
 *   **Right click** removes the highlighted block.
 
 ### 6.2. Undo
@@ -390,6 +398,7 @@ Each edit is a `Transaction`. `History` applies it, keeps the last `Config::undo
 | --- | --- | --- |
 | `PlaceBlock` | Place a block state in an empty cell | Remove it, if the cell still holds that state |
 | `PlaceBlockFacing` | `PlaceBlock` with `facing` set to the hit face, or a stair shaped by the clicked part (6.1) | Same as `PlaceBlock` |
+| `PlaceBlocks` | Place one block state in every empty cell of a box of cells | Remove each placed block whose cell still holds that state |
 | `RemoveBlock` | Remove the block in a cell | Put it back, if the cell is still empty |
 | `ChangeVariant` | Replace a block's properties with those of another variant (6.8) or of the turned state (6.6) | Restore the state, if the cell still holds the changed one |
 | `PushBlocks` | Move a block and the row behind it one cell away from the hit face | Move them back, if each still holds its pushed block and the emptied cell is still empty |

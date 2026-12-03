@@ -19,10 +19,13 @@ pub enum Tool {
     Flip,
     /// Copies the clicked block into the cell outside the hit face.
     Duplicate,
+    /// Fills a flat rectangle with the selected block: one click sets a
+    /// corner, a second sets the opposite corner and places it.
+    Square,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 7] = [
+    pub const ALL: [Tool; 8] = [
         Tool::Place,
         Tool::Extend,
         Tool::Rotate,
@@ -30,6 +33,7 @@ impl Tool {
         Tool::Push,
         Tool::Flip,
         Tool::Duplicate,
+        Tool::Square,
     ];
 
     pub fn name(self) -> &'static str {
@@ -41,6 +45,7 @@ impl Tool {
             Tool::Push => "Push",
             Tool::Flip => "Flip",
             Tool::Duplicate => "Duplicate",
+            Tool::Square => "Square",
         }
     }
 
@@ -54,6 +59,7 @@ impl Tool {
             Tool::Push => "T",
             Tool::Flip => "F",
             Tool::Duplicate => "G",
+            Tool::Square => "H",
         }
     }
 

@@ -15,7 +15,7 @@ use crate::models::{Block, BlockType, Face, StateRotation};
 use crate::rendering::{self, Highlight, Scene, SceneMesh, drawn_faces};
 use crate::textures::TextureLibrary;
 use crate::transactions::{
-    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PushBlocks, RemoveBlock,
+    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PlaceBlocks, PushBlocks, RemoveBlock,
 };
 use crate::ui::left_panel::Tool;
 use crate::world::{BlockState, World};
@@ -28,6 +28,9 @@ pub struct Viewport {
     orbit_pivot: Option<Vec3>,
     /// Block meshes of the world being shown.
     scene_mesh: SceneMesh,
+    /// The face the Square tool's first click landed on, while it waits for
+    /// the second. The rectangle lies in that face's plane.
+    square_anchor: Option<FaceHit>,
 }
 
 impl Viewport {
@@ -36,6 +39,7 @@ impl Viewport {
             camera: Camera::default(),
             orbit_pivot: None,
             scene_mesh: SceneMesh::new(),
+            square_anchor: None,
         }
     }
 
@@ -96,10 +100,55 @@ impl Viewport {
             self.orbit_pivot = None;
         }
 
-        if response.clicked()
+        // The Square tool's rectangle is dropped by Escape, a right click,
+        // or leaving the tool.
+        let square_cancelled = self.square_anchor.is_some()
+            && (response.secondary_clicked() || key_pressed(ui, egui::Key::Escape));
+        if square_cancelled || tool != Tool::Square {
+            self.square_anchor = None;
+        }
+        // The rectangle's second corner follows the cursor across the plane
+        // of the first click's face, over blocks and empty space alike.
+        let square_corner = self.square_anchor.and_then(|anchor| {
+            let pos = pointer_pos(&response).filter(|pos| rect.contains(*pos))?;
+            let dir = self.camera.cursor_ray(cursor_ndc(rect, pos), aspect);
+            let corner = anchor.layer_cell_on_ray(self.camera.eye(), dir)?;
+            let reach = IVec3::splat(Config::MAX_SQUARE_SIDE - 1);
+            Some(corner.clamp(anchor.cell - reach, anchor.cell + reach))
+        });
+        if tool == Tool::Square
+            && response.clicked()
+            && let Some(state) = selected_state
+        {
+            match (self.square_anchor, square_corner) {
+                (None, _) => self.square_anchor = hit,
+                (Some(anchor), Some(corner)) => {
+                    // As with Place, full blocks started on the ground sink
+                    // into the cells below it, and so does any block when
+                    // the ground is seen from underneath; anything else
+                    // goes in the cells outside the face.
+                    let on_ground = !world.is_occupied(anchor.cell);
+                    let from_below = self.camera.eye().y < 0.0;
+                    let lift = if on_ground && (from_below || is_full_block(state, models)) {
+                        IVec3::ZERO
+                    } else {
+                        anchor.face.offset()
+                    };
+                    history.execute(
+                        world,
+                        PlaceBlocks::new(anchor.cell + lift, corner + lift, state.clone()),
+                    );
+                    self.square_anchor = None;
+                }
+                // The cursor is off the rectangle's plane: keep waiting.
+                (Some(_), None) => {}
+            }
+        } else if response.clicked()
             && let Some(hit) = hit
         {
             match (tool, selected_state.cloned()) {
+                // Handled above.
+                (Tool::Square, _) => {}
                 (Tool::Rotate, _) => {
                     let turned = world
                         .get(hit.cell)
@@ -160,6 +209,7 @@ impl Viewport {
         // virtual cell at `y = -1`, which is never occupied, so it is a no-op.
         let mut hit = hit;
         if response.secondary_clicked()
+            && !square_cancelled
             && let Some(target) = hit
             && history.execute(world, RemoveBlock::new(target.cell))
         {
@@ -176,19 +226,27 @@ impl Viewport {
                 view_proj: self.camera.view_proj(aspect),
                 mesh_updates: self.scene_mesh.updates(),
                 grid_bounds: world.grid_bounds(),
-                highlight: hit.map(|hit| Highlight {
-                    cell: hit.cell,
-                    face: hit.face,
-                    color: match tool {
-                        Tool::Place => Config::HIGHLIGHT_COLOR,
-                        Tool::Extend => Config::HIGHLIGHT_FACING_COLOR,
-                        Tool::Rotate => Config::HIGHLIGHT_ROTATE_COLOR,
-                        Tool::Variant => Config::HIGHLIGHT_VARIANT_COLOR,
-                        Tool::Push => Config::HIGHLIGHT_PUSH_COLOR,
-                        Tool::Flip => Config::HIGHLIGHT_FLIP_COLOR,
-                        Tool::Duplicate => Config::HIGHLIGHT_DUPLICATE_COLOR,
-                    },
-                }),
+                // A rectangle being set out replaces the face under the
+                // cursor; until the cursor is on its plane it is one cell.
+                highlight: self
+                    .square_anchor
+                    .map(|anchor| (anchor, square_corner.unwrap_or(anchor.cell)))
+                    .or(hit.map(|hit| (hit, hit.cell)))
+                    .map(|(from, to)| Highlight {
+                        cell: from.cell,
+                        to,
+                        face: from.face,
+                        color: match tool {
+                            Tool::Square => Config::HIGHLIGHT_SQUARE_COLOR,
+                            Tool::Place => Config::HIGHLIGHT_COLOR,
+                            Tool::Extend => Config::HIGHLIGHT_FACING_COLOR,
+                            Tool::Rotate => Config::HIGHLIGHT_ROTATE_COLOR,
+                            Tool::Variant => Config::HIGHLIGHT_VARIANT_COLOR,
+                            Tool::Push => Config::HIGHLIGHT_PUSH_COLOR,
+                            Tool::Flip => Config::HIGHLIGHT_FLIP_COLOR,
+                            Tool::Duplicate => Config::HIGHLIGHT_DUPLICATE_COLOR,
+                        },
+                    }),
             },
         );
     }
@@ -327,12 +385,16 @@ fn placement_hit(
     aspect: f32,
     world: &World,
 ) -> Option<FaceHit> {
-    let pos = if response.clicked() || response.secondary_clicked() {
+    face_at(camera, pointer_pos(response)?, rect, aspect, world)
+}
+
+/// Where the pointer clicked this frame, or else where it hovers.
+fn pointer_pos(response: &egui::Response) -> Option<egui::Pos2> {
+    if response.clicked() || response.secondary_clicked() {
         response.interact_pointer_pos()
     } else {
         response.hover_pos()
-    }?;
-    face_at(camera, pos, rect, aspect, world)
+    }
 }
 
 /// The face under screen position `pos`, if it is inside the viewport.

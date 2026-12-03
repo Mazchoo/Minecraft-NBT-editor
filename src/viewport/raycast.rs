@@ -42,6 +42,27 @@ impl FaceHit {
             - normal
     }
 
+    /// The cell in the hit cell's layer, the slab of cells whose faces share
+    /// the hit face's plane, that the ray `origin + t * dir` crosses that
+    /// plane in. `None` when the ray runs along the plane, points away from
+    /// it, or meets it farther off than the picking range.
+    pub fn layer_cell_on_ray(self, origin: Vec3, dir: Vec3) -> Option<IVec3> {
+        let normal = self.face.offset();
+        let denom = dir.dot(normal.as_vec3());
+        if denom.abs() < DIR_EPS {
+            return None;
+        }
+        let t = (self.face_centre() - origin).dot(normal.as_vec3()) / denom;
+        if !(T_EPS..=MAX_DISTANCE).contains(&t) {
+            return None;
+        }
+        let point = origin + dir * t;
+        let across = IVec3::new(floor_i(point.x), floor_i(point.y), floor_i(point.z));
+        // Along the normal the point sits on a cell boundary, so that
+        // coordinate is the hit cell's.
+        Some(across * (IVec3::ONE - normal.abs()) + self.cell * normal.abs())
+    }
+
     /// Where the ray `origin + t * dir` crosses the plane of the hit face.
     pub fn point_on_ray(self, origin: Vec3, dir: Vec3) -> Vec3 {
         let normal = self.face.offset().as_vec3();
@@ -281,6 +302,47 @@ mod tests {
         assert_eq!(
             east.placement_part(Vec3::new(-2.0, 2.5, 5.9)),
             IVec3::new(-1, 0, 1)
+        );
+    }
+
+    #[test]
+    fn layer_cell_is_where_the_ray_crosses_the_face_plane() {
+        let ground = FaceHit {
+            cell: IVec3::new(0, -1, 0),
+            face: Face::Up,
+        };
+        assert_eq!(
+            ground.layer_cell_on_ray(Vec3::new(3.5, 10.0, -2.5), Vec3::NEG_Y),
+            Some(IVec3::new(3, -1, -3))
+        );
+        // The east face of the block at the origin is the plane x = 1.
+        let east = FaceHit {
+            cell: IVec3::ZERO,
+            face: Face::East,
+        };
+        assert_eq!(
+            east.layer_cell_on_ray(Vec3::new(6.0, 4.5, -7.5), Vec3::NEG_X),
+            Some(IVec3::new(0, 4, -8))
+        );
+        // From behind the plane the same cells are found.
+        assert_eq!(
+            east.layer_cell_on_ray(Vec3::new(-6.0, 4.5, -7.5), Vec3::X),
+            Some(IVec3::new(0, 4, -8))
+        );
+    }
+
+    #[test]
+    fn layer_cell_is_none_when_the_ray_does_not_reach_the_plane() {
+        let ground = FaceHit {
+            cell: IVec3::new(0, -1, 0),
+            face: Face::Up,
+        };
+        let eye = Vec3::new(0.5, 10.0, 0.5);
+        assert_eq!(ground.layer_cell_on_ray(eye, Vec3::Y), None);
+        assert_eq!(ground.layer_cell_on_ray(eye, Vec3::X), None);
+        assert_eq!(
+            ground.layer_cell_on_ray(eye, Vec3::new(1.0, -0.001, 0.0)),
+            None
         );
     }
 

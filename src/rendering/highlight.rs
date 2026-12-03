@@ -129,10 +129,13 @@ pub struct HighlightCallback {
     pub target: Option<Highlight>,
 }
 
-/// A block face to overlay, and the overlay's RGBA colour.
+/// A block face to overlay, and the overlay's RGBA colour. The overlay covers
+/// that face of the whole box of cells between `cell` and `to`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Highlight {
     pub cell: glam::IVec3,
+    /// Opposite corner cell of the box; `cell` itself for a single block.
+    pub to: glam::IVec3,
     pub face: Face,
     pub color: [f32; 4],
 }
@@ -155,8 +158,13 @@ impl egui_wgpu::CallbackTrait for HighlightCallback {
             bytemuck::cast_slice(&self.view_proj.to_cols_array()),
         );
         match self.target {
-            Some(Highlight { cell, face, color }) => {
-                let vertices = face_triangles(face, cell, color);
+            Some(Highlight {
+                cell,
+                to,
+                face,
+                color,
+            }) => {
+                let vertices = face_triangles(face, cell, to, color);
                 queue.write_buffer(&renderer.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
                 renderer.vertex_count = vertices.len() as u32;
             }

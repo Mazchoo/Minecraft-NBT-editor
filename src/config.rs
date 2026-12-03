@@ -71,6 +71,13 @@ impl Config {
     /// Duplicate tool would copy the block out of.
     pub const HIGHLIGHT_DUPLICATE_COLOR: [f32; 4] = [1.0, 0.9, 0.2, 0.45];
 
+    /// RGBA colour of the overlay on the face the Square tool would start a
+    /// rectangle on, and on the rectangle a second click would fill.
+    pub const HIGHLIGHT_SQUARE_COLOR: [f32; 4] = [0.2, 0.9, 0.8, 0.45];
+
+    /// Longest side, in blocks, of a rectangle the Square tool fills.
+    pub const MAX_SQUARE_SIDE: i32 = 128;
+
     /// Distance, in blocks, the placement overlay floats above the face it
     /// marks. The overlay is coplanar with that face, so without a small gap
     /// the two fight over the depth buffer and the overlay flickers.
