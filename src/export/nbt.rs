@@ -17,7 +17,7 @@ use crate::constants::{
     BLOCK_ENTITY_TAG, BLOCK_POS_TAG, BLOCK_STATE_TAG, ENTITY_BLOCK_POS_TAG, ENTITY_POS_TAG,
     EXPORT_DATA_VERSION, PALETTE_NAME_TAG, PALETTE_PROPERTIES_TAG, STRUCTURE_BLOCKS_TAG,
     STRUCTURE_DATA_VERSION_TAG, STRUCTURE_ENTITIES_TAG, STRUCTURE_PALETTE_TAG,
-    STRUCTURE_PALETTES_TAG, STRUCTURE_SIZE_TAG, TURN_PROPERTY,
+    STRUCTURE_PALETTES_TAG, STRUCTURE_SIZE_TAG,
 };
 use crate::import::nbt::{
     StructureError, block_entries, has_several_palettes, is_air, palette_entries, read_block,
@@ -157,16 +157,11 @@ fn pos_tag(pos: IVec3) -> Tag {
 fn palette_tag(state: &BlockState) -> Tag {
     let mut entry = Compound::new();
     entry.set(PALETTE_NAME_TAG, Tag::string(&state.name));
-    // The editor's free turn is not a blockstate property.
-    let written = || {
-        state
-            .properties
-            .iter()
-            .filter(|(name, _)| *name != TURN_PROPERTY)
-    };
-    if written().next().is_some() {
+    // The editor's free turn is written as the orientation it gives.
+    let state = state.exported();
+    if !state.properties.is_empty() {
         let mut properties = Compound::new();
-        for (name, value) in written() {
+        for (name, value) in &state.properties {
             properties.set(name, Tag::string(value));
         }
         entry.set(PALETTE_PROPERTIES_TAG, Tag::Compound(properties));

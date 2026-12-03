@@ -460,8 +460,19 @@ about every face. The result is the first of these that applies (`viewport::rota
 
 *   A free turn is applied to every part after the part's own rotation (5.6). Free turns add up,
     and a turn that brings the block back to how a state draws it removes the property.
-*   `editor_turn` is not a blockstate property. Exported NBT leaves it out, so Minecraft sees the
-    block as its state without the free turn; OBJ and GLB exports draw it turned.
+*   `editor_turn` is not a blockstate property and is not written to NBT. Exported NBT stores
+    the orientation the free turn gives instead (`BlockState::exported`), for mods that turn
+    blocks vanilla cannot:
+    *   `facing` takes the direction the turn moves it to, whether or not the block has a variant
+        for it: a door laid flat is `facing=up`.
+    *   A state without `facing` has its `axis` turned.
+    *   A state with neither gains `facing`, naming where its top points, when that is not up.
+    *   A turn about the direction the block faces has no property and is not stored.
+*   A state whose `facing` the block has no variant for is drawn from the first `facing`, in the
+    order of the variants, that it has one for with the state's other properties
+    (`BlockDefinition::stand_in_facing`), turned the shortest way to face as the state says. An
+    exported door with `facing=up` opens lying flat.
+*   OBJ and GLB exports draw the block turned.
 *   The change is a `ChangeVariant` transaction.
 
 `BlockState::rotated(face)` turns a state's properties a quarter turn about the axis through
@@ -592,6 +603,8 @@ Export can export to the same NBT file
 Requirements
 - Importing and then exporting the same file should give an identical result
 - Exporting to Minecraft exports block with state and orientation
+- Exporting to obj with cavities removed is supported
+- Exporting to glb with cavities removed is supported
 
 ### Phase 5: Re-usable components
 
@@ -602,5 +615,4 @@ There are also layers to classify blocks and entities and determine individual b
 
 ## Open Issues
 
-- Current selected tool should be shown with symbol
 - Support mods block import

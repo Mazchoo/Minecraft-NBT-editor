@@ -244,6 +244,27 @@ impl StateRotation {
         Self::of(|v| next.turn(self.turn(v)))
     }
 
+    /// The smallest rotation that turns the direction `from` to `to`: none,
+    /// a quarter turn, or a half turn about the vertical (about east when
+    /// `from` is itself vertical).
+    pub fn between(from: Face, to: Face) -> Self {
+        if from == to {
+            return Self::IDENTITY;
+        }
+        if let Some(quarter) = Face::ALL
+            .into_iter()
+            .map(Self::quarter_turn)
+            .find(|quarter| from.rotate(*quarter) == to)
+        {
+            return quarter;
+        }
+        let quarter = Self::quarter_turn(match from {
+            Face::Up | Face::Down => Face::East,
+            _ => Face::Up,
+        });
+        quarter.then(quarter)
+    }
+
     /// This rotation as it looks mirrored across the plane through the block
     /// centre parallel to `across`.
     pub fn mirrored_across(self, across: Face) -> Self {

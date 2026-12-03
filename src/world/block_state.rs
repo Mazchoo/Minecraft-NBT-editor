@@ -60,6 +60,39 @@ impl BlockState {
         StateRotation::from_turn_property(&self.properties)
     }
 
+    /// This state as it is written to NBT: without [`TURN_PROPERTY`], and
+    /// with the free turn written into the blockstate instead. `facing`
+    /// takes the direction the turn moves it to, whether or not the block
+    /// has a variant for it: a door laid flat is `facing=up`. A state
+    /// without `facing` has its `axis` turned, or failing that gains a
+    /// `facing` naming where its top points, when that is no longer up. A
+    /// turn about the direction the block faces is not written.
+    pub fn exported(&self) -> Self {
+        let turn = self.turn();
+        let mut out = self.with_turn(StateRotation::IDENTITY);
+        if turn.is_identity() {
+            return out;
+        }
+        let property = |name: &str| self.properties.get(name).map(String::as_str);
+        if let Some(facing) = property(FACING_PROPERTY).and_then(Face::from_name) {
+            out.properties.insert(
+                FACING_PROPERTY.to_owned(),
+                facing.rotate(turn).name().to_owned(),
+            );
+        } else if let Some(axis) = property(AXIS_PROPERTY).and_then(Face::from_axis_name) {
+            out.properties.insert(
+                AXIS_PROPERTY.to_owned(),
+                axis.rotate(turn).axis_name().to_owned(),
+            );
+        } else if Face::Up.rotate(turn) != Face::Up {
+            out.properties.insert(
+                FACING_PROPERTY.to_owned(),
+                Face::Up.rotate(turn).name().to_owned(),
+            );
+        }
+        out
+    }
+
     /// This state with its free turn set to `turn`.
     pub fn with_turn(&self, turn: StateRotation) -> Self {
         let mut out = self.clone();
@@ -435,6 +468,33 @@ mod tests {
         assert_eq!(state(&[("facing", "up")]).rotated(Face::Up), None);
         assert_eq!(state(&[("facing", "west")]).rotated(Face::East), None);
         assert_eq!(state(&[]).rotated(Face::Up), None);
+    }
+
+    #[test]
+    fn a_free_turn_is_exported_as_the_orientation_it_gives() {
+        let about = StateRotation::quarter_turn;
+        // A door facing east laid flat by a turn about north.
+        let door = state(&[("facing", "east"), ("hinge", "left")]);
+        assert_eq!(
+            door.with_turn(about(Face::North)).exported(),
+            state(&[("facing", "up"), ("hinge", "left")])
+        );
+        // Spun about the way it faces, it still faces that way.
+        assert_eq!(door.with_turn(about(Face::East)).exported(), door);
+        assert_eq!(door.exported(), door);
+        // Without `facing`, the axis turns.
+        assert_eq!(
+            state(&[("axis", "y")])
+                .with_turn(about(Face::East))
+                .exported(),
+            state(&[("axis", "z")])
+        );
+        // With neither, `facing` names where the top points.
+        assert_eq!(
+            state(&[]).with_turn(about(Face::East)).exported(),
+            state(&[("facing", "north")])
+        );
+        assert_eq!(state(&[]).with_turn(about(Face::Up)).exported(), state(&[]));
     }
 
     #[test]

@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::model_json::asset_stem;
 use crate::constants::{
-    DOWN_PROPERTY, PROPERTY_VALUE_SETS, SHAPE_PROPERTY, STAIR_SHAPES, STAIR_STRAIGHT, TRUE_VALUE,
+    DOWN_PROPERTY, FACING_PROPERTY, PROPERTY_VALUE_SETS, SHAPE_PROPERTY, STAIR_SHAPES,
+    STAIR_STRAIGHT, TRUE_VALUE,
 };
 use crate::models::has_stairs_structure::has_stairs_structure;
 
@@ -165,6 +166,33 @@ impl BlockDefinition {
                 .map(|case| &case.apply)
                 .collect(),
         }
+    }
+
+    /// The `facing` to draw the state with `properties` in when the block
+    /// has no variant for the `facing` it gives: the first one, in the
+    /// order of the variants, that the block does have a variant for with
+    /// the state's other properties. A door given `facing=up` by a mod that
+    /// lays doors flat is drawn from its `facing=east` variant, turned.
+    /// `None` when the state has a variant as it is, has no `facing`, or no
+    /// other `facing` gives it one.
+    pub fn stand_in_facing(&self, properties: &BTreeMap<String, String>) -> Option<&str> {
+        let Self::Variants(variants) = self else {
+            return None;
+        };
+        if !properties.contains_key(FACING_PROPERTY)
+            || variants.iter().any(|variant| variant.names(properties))
+        {
+            return None;
+        }
+        let mut standing_in = properties.clone();
+        variants
+            .iter()
+            .filter_map(|variant| variant.properties.get(FACING_PROPERTY))
+            .find(|facing| {
+                standing_in.insert(FACING_PROPERTY.to_owned(), (*facing).clone());
+                variants.iter().any(|variant| variant.names(&standing_in))
+            })
+            .map(String::as_str)
     }
 
     /// Whether any variant or condition reads `property`.

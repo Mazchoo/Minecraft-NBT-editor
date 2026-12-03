@@ -7,10 +7,11 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::config::Config;
-use crate::constants::{AXIS_PROPERTY, FACING_PROPERTY};
+use crate::constants::{AXIS_PROPERTY, FACING_PROPERTY, TURN_PROPERTY};
 use crate::custom_block_keys::CustomBlockKey;
 use crate::import::jar::JarError;
 use crate::import::jar::models::import_into_cache;
+use crate::models::{Face, StateRotation};
 
 use super::block_definition::{AppliedModel, BlockDefinition};
 use super::block_model::BlockModel;
@@ -370,6 +371,13 @@ impl ModelLibrary {
 
     fn resolve_uncached(&self, name: &str, properties: &BTreeMap<String, String>) -> ResolvedBlock {
         let stem = asset_stem(name);
+        // A `facing` the block has no variant for is drawn from one it has,
+        // turned to face the way the state says.
+        let stood_in = self
+            .definitions
+            .get(&stem)
+            .and_then(|definition| stand_in(definition, properties));
+        let properties = stood_in.as_ref().unwrap_or(properties);
         let (applied, property_rotation): (Vec<AppliedModel>, bool) =
             match self.definitions.get(&stem) {
                 Some(definition) => (
@@ -514,6 +522,24 @@ impl ModelLibrary {
             .map(|element| bind_element(element, merged))
             .collect())
     }
+}
+
+/// `properties` rewritten so the block has a variant for them, when it has
+/// none for their `facing` ([`BlockDefinition::stand_in_facing`]): the
+/// `facing` it stands in with, and a free turn ([`TURN_PROPERTY`]) from that
+/// direction to the one given, before any free turn the state already has.
+fn stand_in(
+    definition: &BlockDefinition,
+    properties: &BTreeMap<String, String>,
+) -> Option<BTreeMap<String, String>> {
+    let drawn = definition.stand_in_facing(properties)?;
+    let given = Face::from_name(properties.get(FACING_PROPERTY)?)?;
+    let turn = StateRotation::between(Face::from_name(drawn)?, given)
+        .then(StateRotation::from_turn_property(properties));
+    let mut out = properties.clone();
+    out.insert(FACING_PROPERTY.to_owned(), drawn.to_owned());
+    out.insert(TURN_PROPERTY.to_owned(), turn.turn_value());
+    Some(out)
 }
 
 /// Model stem a block borrows from another. A wall-mounted sign shares its
@@ -990,6 +1016,41 @@ mod tests {
 
     fn props(name: &str, value: &str) -> BTreeMap<String, String> {
         BTreeMap::from([(name.to_owned(), value.to_owned())])
+    }
+
+    #[test]
+    fn a_facing_without_a_variant_is_drawn_from_one_the_block_has_turned() {
+        let dir = temp_dir("model-library-stand-in");
+        write_model_cache(&dir);
+        fs::write(
+            dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
+            r#"{"door": {"variants": [
+                {"properties": {"facing": "east", "open": "false"}, "apply": {"model": "stone"}},
+                {"properties": {"facing": "south", "open": "false"},
+                 "apply": {"model": "stone", "y": 90}}
+            ]}}"#,
+        )
+        .unwrap();
+        let library = ModelLibrary::from_cache_dir(&dir);
+        let door = |facing: &str| {
+            BTreeMap::from([
+                ("facing".to_owned(), facing.to_owned()),
+                ("open".to_owned(), "false".to_owned()),
+            ])
+        };
+
+        // A door a mod laid flat: the east variant, tipped to face up.
+        let flat = library.resolve("minecraft:door", &door("up"));
+        assert_eq!(flat.parts[0].y, 0);
+        assert_eq!(flat.properties["facing"], "east");
+        let turn = StateRotation::from_turn_property(&flat.properties);
+        assert_eq!(Face::East.rotate(turn), Face::Up);
+
+        // A facing the block has is drawn as it is.
+        let south = library.resolve("minecraft:door", &door("south"));
+        assert_eq!(south.parts[0].y, 90);
+        assert_eq!(south.properties, door("south"));
+        fs::remove_dir_all(dir).ok();
     }
 
     #[test]
