@@ -7,7 +7,7 @@
 mod change_variant;
 mod place_block;
 mod place_block_facing;
-mod place_blocks;
+mod place_square;
 mod push_blocks;
 mod remove_block;
 
@@ -16,7 +16,7 @@ use std::collections::VecDeque;
 pub use change_variant::ChangeVariant;
 pub use place_block::PlaceBlock;
 pub use place_block_facing::PlaceBlockFacing;
-pub use place_blocks::PlaceBlocks;
+pub use place_square::PlaceSquare;
 pub use push_blocks::PushBlocks;
 pub use remove_block::RemoveBlock;
 

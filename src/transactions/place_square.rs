@@ -4,7 +4,7 @@ use super::Transaction;
 use crate::world::{BlockState, World};
 
 /// Places one block state in every empty cell of a box of cells.
-pub struct PlaceBlocks {
+pub struct PlaceSquare {
     min: IVec3,
     max: IVec3,
     state: BlockState,
@@ -12,7 +12,7 @@ pub struct PlaceBlocks {
     placed: Vec<IVec3>,
 }
 
-impl PlaceBlocks {
+impl PlaceSquare {
     /// `from` and `to` are opposite corner cells of the box, both inside it,
     /// in any order. `state` is the palette entry to fill it with.
     pub fn new(from: IVec3, to: IVec3, state: BlockState) -> Self {
@@ -25,7 +25,7 @@ impl PlaceBlocks {
     }
 }
 
-impl Transaction for PlaceBlocks {
+impl Transaction for PlaceSquare {
     /// Occupied cells are left as they are. Returns `false` when every cell
     /// of the box is occupied.
     fn apply(&mut self, world: &mut World) -> bool {
@@ -69,14 +69,14 @@ mod tests {
         let mut world = World::new();
         assert_reversible(
             &mut world,
-            PlaceBlocks::new(IVec3::new(2, 0, -1), IVec3::new(-1, 0, 3), state("stone")),
+            PlaceSquare::new(IVec3::new(2, 0, -1), IVec3::new(-1, 0, 3), state("stone")),
         );
     }
 
     #[test]
     fn every_cell_between_the_corners_is_filled() {
         let mut world = World::new();
-        let mut fill = PlaceBlocks::new(IVec3::new(2, 0, -1), IVec3::new(-1, 0, 3), state("stone"));
+        let mut fill = PlaceSquare::new(IVec3::new(2, 0, -1), IVec3::new(-1, 0, 3), state("stone"));
         assert!(fill.apply(&mut world));
         assert_eq!(world.blocks().count(), 4 * 5);
         for x in -1..=2 {
@@ -93,7 +93,7 @@ mod tests {
         // The same state as the fill: it was not placed by it, so it stays.
         world.place(IVec3::ZERO, &state("stone"));
         let before = snapshot(&world);
-        let mut fill = PlaceBlocks::new(IVec3::ZERO, IVec3::new(2, 0, 2), state("stone"));
+        let mut fill = PlaceSquare::new(IVec3::ZERO, IVec3::new(2, 0, 2), state("stone"));
         assert!(fill.apply(&mut world));
         assert_eq!(world.get(IVec3::new(1, 0, 1)), Some(&state("dirt")));
         assert_eq!(world.blocks().count(), 9);
@@ -106,7 +106,7 @@ mod tests {
         let mut world = World::new();
         world.place(IVec3::ZERO, &state("dirt"));
         let before = snapshot(&world);
-        assert!(!PlaceBlocks::new(IVec3::ZERO, IVec3::ZERO, state("stone")).apply(&mut world));
+        assert!(!PlaceSquare::new(IVec3::ZERO, IVec3::ZERO, state("stone")).apply(&mut world));
         assert_eq!(snapshot(&world), before);
     }
 
@@ -116,7 +116,7 @@ mod tests {
         let mut history = History::new(10);
         assert!(history.execute(
             &mut world,
-            PlaceBlocks::new(IVec3::ZERO, IVec3::new(3, 0, 3), state("stone")),
+            PlaceSquare::new(IVec3::ZERO, IVec3::new(3, 0, 3), state("stone")),
         ));
         assert!(history.undo(&mut world));
         assert_eq!(world.blocks().count(), 0);
@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn undo_leaves_a_cell_that_was_changed_since() {
         let mut world = World::new();
-        let mut fill = PlaceBlocks::new(IVec3::ZERO, IVec3::new(1, 0, 0), state("stone"));
+        let mut fill = PlaceSquare::new(IVec3::ZERO, IVec3::new(1, 0, 0), state("stone"));
         fill.apply(&mut world);
         world.remove(IVec3::ZERO);
         world.place(IVec3::ZERO, &state("dirt"));

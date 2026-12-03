@@ -383,7 +383,7 @@ with the Square tool. The Rotate, Variant, Push, Flip and Duplicate tools ignore
     rectangle lies in that face's plane; its opposite corner follows the cursor across the plane,
     over blocks and empty space alike, and the highlight covers the whole rectangle, at most
     `Config::MAX_SQUARE_SIDE` blocks a side. A second click fills it with the selected block as
-    one `PlaceBlocks`: in the cells outside the face, or, for a full block started on the ground,
+    one `PlaceSquare`: in the cells outside the face, or, for a full block started on the ground,
     in the cells below the ground, as with Place. Any block started on the ground while the camera
     is beneath it also goes in the cells below the ground. Occupied cells are kept. Escape, a right click
     or changing tool drops the rectangle instead.
@@ -398,7 +398,7 @@ Each edit is a `Transaction`. `History` applies it, keeps the last `Config::undo
 | --- | --- | --- |
 | `PlaceBlock` | Place a block state in an empty cell | Remove it, if the cell still holds that state |
 | `PlaceBlockFacing` | `PlaceBlock` with `facing` set to the hit face, or a stair shaped by the clicked part (6.1) | Same as `PlaceBlock` |
-| `PlaceBlocks` | Place one block state in every empty cell of a box of cells | Remove each placed block whose cell still holds that state |
+| `PlaceSquare` | Place one block state in every empty cell of a box of cells | Remove each placed block whose cell still holds that state |
 | `RemoveBlock` | Remove the block in a cell | Put it back, if the cell is still empty |
 | `ChangeVariant` | Replace a block's properties with those of another variant (6.8) or of the turned state (6.6) | Restore the state, if the cell still holds the changed one |
 | `PushBlocks` | Move a block and the row behind it one cell away from the hit face | Move them back, if each still holds its pushed block and the emptied cell is still empty |

@@ -15,7 +15,7 @@ use crate::models::{Block, BlockType, Face, StateRotation};
 use crate::rendering::{self, Highlight, Scene, SceneMesh, drawn_faces};
 use crate::textures::TextureLibrary;
 use crate::transactions::{
-    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PlaceBlocks, PushBlocks, RemoveBlock,
+    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PlaceSquare, PushBlocks, RemoveBlock,
 };
 use crate::ui::left_panel::Tool;
 use crate::world::{BlockState, World};
@@ -136,7 +136,7 @@ impl Viewport {
                     };
                     history.execute(
                         world,
-                        PlaceBlocks::new(anchor.cell + lift, corner + lift, state.clone()),
+                        PlaceSquare::new(anchor.cell + lift, corner + lift, state.clone()),
                     );
                     self.square_anchor = None;
                 }
