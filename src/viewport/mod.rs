@@ -16,7 +16,7 @@ use crate::rendering::{self, Highlight, HighlightShape, Scene, SceneMesh, drawn_
 use crate::textures::TextureLibrary;
 use crate::transactions::{
     ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PlaceCuboid, PlaceEllipsoid, PlaceOval,
-    PlaceSquare, PushBlocks, RemoveBlock, RemoveSquare,
+    PlaceSquare, PushBlocks, RemoveBlock, RemoveOval, RemoveSquare,
 };
 use crate::ui::left_panel::Tool;
 use crate::world::{BlockState, World};
@@ -37,10 +37,10 @@ pub struct Viewport {
     /// on, opposite the anchor in its layer, while the cuboid waits for its
     /// height.
     cube_base: Option<IVec3>,
-    /// The face the first right click of the Square tool landed on, while
-    /// the rectangle of blocks to remove waits for the second. The
-    /// rectangle is in the layer of that face's cell.
-    delete_anchor: Option<FaceHit>,
+    /// The face the first right click of the Square or Oval tool landed on,
+    /// and which tool it was, while the rectangle of blocks to remove waits
+    /// for the second. The rectangle is in the layer of that face's cell.
+    delete_anchor: Option<(Tool, FaceHit)>,
 }
 
 impl Viewport {
@@ -127,11 +127,15 @@ impl Viewport {
         if self.square_anchor.is_none() {
             self.cube_base = None;
         }
-        // The rectangle of blocks the Square tool would remove is dropped by
-        // Escape, a left click, or leaving the tool.
+        // The rectangle of blocks the Square or Oval tool would remove is
+        // dropped by Escape, a left click, or leaving the tool.
         let delete_cancelled = self.delete_anchor.is_some()
             && (response.clicked() || key_pressed(ui, egui::Key::Escape));
-        if delete_cancelled || tool != Tool::Square {
+        if delete_cancelled
+            || self
+                .delete_anchor
+                .is_some_and(|(started, _)| started != tool)
+        {
             self.delete_anchor = None;
         }
         // A rectangle's second corner follows the cursor across the plane
@@ -144,7 +148,7 @@ impl Viewport {
             Some(corner.clamp(anchor.cell - reach, anchor.cell + reach))
         };
         let square_corner = self.square_anchor.and_then(|(_, anchor)| corner_of(anchor));
-        let delete_corner = self.delete_anchor.and_then(corner_of);
+        let delete_corner = self.delete_anchor.and_then(|(_, anchor)| corner_of(anchor));
         // As with Place, full blocks started on the ground sink into the
         // cells below it, and so does any block when the ground is seen from
         // underneath; anything else goes in the cells outside the face.
@@ -281,14 +285,19 @@ impl Viewport {
 
         let mut hit = hit;
         if response.secondary_clicked() && !square_cancelled {
-            if tool == Tool::Square {
-                // Right click with the Square tool sets out a rectangle of
-                // blocks to remove, in the layer of the clicked block: the
-                // first click is one corner, the second the opposite one.
+            if matches!(tool, Tool::Square | Tool::Oval) {
+                // Right click with the Square or Oval tool sets out a
+                // rectangle in the layer of the clicked block: the first
+                // click is one corner, the second the opposite one. The
+                // blocks in it, or in the oval inscribed in it, are removed.
                 match (self.delete_anchor, delete_corner) {
-                    (None, _) => self.delete_anchor = hit,
-                    (Some(anchor), Some(corner)) => {
-                        history.execute(world, RemoveSquare::new(anchor.cell, corner));
+                    (None, _) => self.delete_anchor = hit.map(|hit| (tool, hit)),
+                    (Some((_, anchor)), Some(corner)) => {
+                        if tool == Tool::Oval {
+                            history.execute(world, RemoveOval::new(anchor.cell, corner));
+                        } else {
+                            history.execute(world, RemoveSquare::new(anchor.cell, corner));
+                        }
                         self.delete_anchor = None;
                         hit = None;
                         ui.ctx().request_repaint();
@@ -321,13 +330,13 @@ impl Viewport {
                 // the cursor; until the cursor is on its plane it is one
                 // cell. A cuboid or ellipsoid with its base set shows as the
                 // whole shape it would fill, or as its base while it has no
-                // height. A rectangle of blocks to remove shows the same
-                // way, on the faces of those blocks.
+                // height. A rectangle or oval of blocks to remove shows the
+                // same way, on the faces of those blocks.
                 highlight: self
                     .delete_anchor
-                    .map(|anchor| {
+                    .map(|(_, anchor)| {
                         let corner = delete_corner.unwrap_or(anchor.cell);
-                        (anchor, corner, HighlightShape::Rectangle)
+                        (anchor, corner, area_shape(tool))
                     })
                     .or(self
                         .square_anchor

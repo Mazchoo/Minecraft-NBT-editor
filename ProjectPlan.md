@@ -408,6 +408,9 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
     and the highlight covers it in `Config::HIGHLIGHT_DELETE_COLOR`. A second right click removes
     every block in it as one `RemoveSquare`. Escape, a left click or changing tool drops the
     rectangle instead.
+*   **Right click** with Oval works as with Square, but the second right click removes every
+    block in the oval inscribed in the rectangle, as one `RemoveOval`, and the highlight covers
+    that oval.
 
 ### 6.2. Undo
 
@@ -423,6 +426,7 @@ Each edit is a `Transaction`. `History` applies it, keeps the last `Config::undo
 | `PlaceSquare` | Place one block state in every empty cell of a box of cells | Remove each placed block whose cell still holds that state |
 | `PlaceOval` | Place one block state in every empty cell of the oval inscribed in a box of cells | Remove each placed block whose cell still holds that state |
 | `RemoveSquare` | Remove the block in every occupied cell of a box of cells | Put each back, if its cell is still empty |
+| `RemoveOval` | Remove the block in every occupied cell of the oval inscribed in a box of cells | Put each back, if its cell is still empty |
 | `RemoveBlock` | Remove the block in a cell | Put it back, if the cell is still empty |
 | `ChangeVariant` | Replace a block's properties with those of another variant (6.8) or of the turned state (6.6) | Restore the state, if the cell still holds the changed one |
 | `PushBlocks` | Move a block and the row behind it one cell away from the hit face | Move them back, if each still holds its pushed block and the emptied cell is still empty |

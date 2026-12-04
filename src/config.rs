@@ -75,8 +75,8 @@ impl Config {
     /// rectangle on, and on the rectangle a second click would fill.
     pub const HIGHLIGHT_SQUARE_COLOR: [f32; 4] = [0.2, 0.9, 0.8, 0.45];
 
-    /// RGBA colour of the overlay on the rectangle of blocks a second right
-    /// click with the Square tool would remove.
+    /// RGBA colour of the overlay on the rectangle or oval of blocks a
+    /// second right click with the Square or Oval tool would remove.
     pub const HIGHLIGHT_DELETE_COLOR: [f32; 4] = [1.0, 0.1, 0.1, 0.6];
 
     /// RGBA colour of the overlay on the face the Oval tool would start an
