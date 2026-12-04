@@ -179,14 +179,14 @@ mod tests {
     fn grid_bounds_surround_placed_and_imported_blocks() {
         let mut world = World::new();
         assert_eq!(world.grid_bounds(), GridBounds::default());
-        world.place(IVec3::new(-2, 3, 6), &state("stone"));
+        world.place(IVec3::new(-12, 13, 6), &state("stone"));
         let placed = world.grid_bounds();
-        assert_eq!(placed.min, glam::IVec2::new(-6, 0));
-        assert_eq!(placed.max, glam::IVec2::new(3, 11));
-        world.remove(IVec3::new(-2, 3, 6));
+        assert_eq!(placed.min, IVec3::new(-16, -8, -8));
+        assert_eq!(placed.max, IVec3::new(8, 18, 11));
+        world.remove(IVec3::new(-12, 13, 6));
         assert_eq!(world.grid_bounds(), placed);
 
-        let imported = World::from_structure(vec![state("stone")], [(IVec3::new(-2, 3, 6), 0)]);
+        let imported = World::from_structure(vec![state("stone")], [(IVec3::new(-12, 13, 6), 0)]);
         assert_eq!(imported.grid_bounds(), placed);
     }
 

@@ -1,4 +1,4 @@
-use glam::IVec2;
+use glam::IVec3;
 
 use crate::config::Config;
 use crate::world::GridBounds;
@@ -12,14 +12,15 @@ pub struct Vertex {
 
 /// Expand bounds outward so min/max land on multiples of `major_line_block_spacing`.
 /// Degenerate axes round up to at least one major cell so something is visible.
-fn round_bounds_to_grid(bounds: GridBounds, major_line_block_spacing: i32) -> (IVec2, IVec2) {
+fn round_bounds_to_grid(bounds: GridBounds, major_line_block_spacing: i32) -> (IVec3, IVec3) {
     let spacing = major_line_block_spacing.max(1);
     let GridBounds { min, max } = bounds;
     (
-        IVec2::new(align_down(min.x, spacing), align_down(min.y, spacing)),
-        IVec2::new(
+        min.map(|value| align_down(value, spacing)),
+        IVec3::new(
             round_up_max(min.x, max.x, spacing),
             round_up_max(min.y, max.y, spacing),
+            round_up_max(min.z, max.z, spacing),
         ),
     )
 }
@@ -45,7 +46,7 @@ fn align_up(value: i32, spacing: i32) -> i32 {
 
 /// CPU-side geometry for the reference ground grid and world axes.
 pub fn build_vertices(bounds: GridBounds, major_line_block_spacing: i32) -> Vec<Vertex> {
-    // `min` and `max` hold x and z; the grid lies on the `y = 0` plane.
+    // The grid lies on the `y = 0` plane; y only sets the vertical axis line.
     let (min, max) = round_bounds_to_grid(bounds, major_line_block_spacing);
     let spacing = major_line_block_spacing.max(1);
     let mut vertices = Vec::new();
@@ -57,8 +58,10 @@ pub fn build_vertices(bounds: GridBounds, major_line_block_spacing: i32) -> Vec<
 
     let min_x = min.x as f32;
     let max_x = max.x as f32;
-    let min_z = min.y as f32;
-    let max_z = max.y as f32;
+    let min_y = min.y as f32;
+    let max_y = max.y as f32;
+    let min_z = min.z as f32;
+    let max_z = max.z as f32;
 
     for x in min.x..=max.x {
         if x == 0 {
@@ -73,7 +76,7 @@ pub fn build_vertices(bounds: GridBounds, major_line_block_spacing: i32) -> Vec<
         line([t, 0.0, min_z], [t, 0.0, max_z], color);
     }
 
-    for z in min.y..=max.y {
+    for z in min.z..=max.z {
         if z == 0 {
             continue;
         }
@@ -86,16 +89,16 @@ pub fn build_vertices(bounds: GridBounds, major_line_block_spacing: i32) -> Vec<
         line([min_x, 0.0, t], [max_x, 0.0, t], color);
     }
 
-    // World axes: X red, Y green, Z blue. X and Z are clipped to the rounded
-    // display bounds; Y rises one major cell.
+    // World axes: X red, Y green, Z blue, each clipped to the rounded
+    // display bounds.
     line(
         [min_x, 0.0, 0.0],
         [max_x, 0.0, 0.0],
         Config::GRID_X_AXIS_COLOR,
     );
     line(
-        [0.0, 0.0, 0.0],
-        [0.0, spacing as f32, 0.0],
+        [0.0, min_y, 0.0],
+        [0.0, max_y, 0.0],
         Config::GRID_Y_AXIS_COLOR,
     );
     line(

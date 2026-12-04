@@ -39,9 +39,13 @@ impl Config {
     pub const GRID_Y_AXIS_COLOR: [f32; 4] = [0.42, 0.75, 0.25, 1.0];
     pub const GRID_Z_AXIS_COLOR: [f32; 4] = [0.25, 0.45, 0.90, 1.0];
 
-    /// Blocks of reference grid kept on every side, in x and z, of each
-    /// placed block.
+    /// Blocks of reference grid and axis kept on every side of each placed
+    /// block.
     pub const GRID_BLOCK_MARGIN: i32 = 4;
+
+    /// Blocks the grid and axes reach from the origin, in every direction,
+    /// before any block is placed.
+    pub const GRID_DEFAULT_EXTENT: i32 = 8;
 
     /// RGBA colour of the overlay on the block face a placement would target.
     pub const HIGHLIGHT_COLOR: [f32; 4] = [1.0, 0.92, 0.2, 0.42];
