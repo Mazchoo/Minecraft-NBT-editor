@@ -84,9 +84,15 @@ impl Config {
     /// would fill.
     pub const HIGHLIGHT_CUBE_COLOR: [f32; 4] = [0.6, 0.95, 0.3, 0.45];
 
+    /// RGBA colour of the overlay on the face the Ellipsoid tool would start
+    /// an ellipsoid on, on the oval of its base, and on the ellipsoid a
+    /// third click would fill.
+    pub const HIGHLIGHT_ELLIPSOID_COLOR: [f32; 4] = [0.95, 0.4, 0.85, 0.45];
+
     /// Longest side, in blocks, of a rectangle the Square tool fills, of the
-    /// rectangle around an oval the Oval tool fills, and of a cuboid the Cube
-    /// tool fills.
+    /// rectangle around an oval the Oval tool fills, of a cuboid the Cube
+    /// tool fills, and of the cuboid around an ellipsoid the Ellipsoid tool
+    /// fills.
     pub const MAX_SQUARE_SIDE: i32 = 128;
 
     /// Distance, in blocks, the placement overlay floats above the face it

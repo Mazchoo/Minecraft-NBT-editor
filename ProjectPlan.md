@@ -351,11 +351,11 @@ tool, `Config::HIGHLIGHT_FACING_COLOR` with the Extend tool, `Config::HIGHLIGHT_
 the Rotate tool, `Config::HIGHLIGHT_VARIANT_COLOR` with the Variant tool,
 `Config::HIGHLIGHT_PUSH_COLOR` with the Push tool, `Config::HIGHLIGHT_FLIP_COLOR` with the Flip
 tool, `Config::HIGHLIGHT_DUPLICATE_COLOR` with the Duplicate tool, `Config::HIGHLIGHT_SQUARE_COLOR`
-with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config::HIGHLIGHT_CUBE_COLOR` with the Cube tool. The Rotate, Variant, Push, Flip and Duplicate tools ignore the ground.
+with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config::HIGHLIGHT_CUBE_COLOR` with the Cube tool, `Config::HIGHLIGHT_ELLIPSOID_COLOR` with the Ellipsoid tool. The Rotate, Variant, Push, Flip and Duplicate tools ignore the ground.
 
 *   **P** switches to the Place tool, **E** to the Extend tool, **R** to the Rotate tool, **V**
     to the Variant tool, **T** to the Push tool, **F** to the Flip tool, **G** to the Duplicate
-    tool, **H** to the Square tool, **J** to the Oval tool and **K** to the Cube tool. The hotbar shows the active tool at its left end. The keys are ignored while a text field
+    tool, **H** to the Square tool, **J** to the Oval tool, **K** to the Cube tool and **L** to the Ellipsoid tool. The hotbar shows the active tool at its left end. The keys are ignored while a text field
     has keyboard focus.
 *   **Click** with Place or Extend places the selected block in the empty cell outside the
     highlighted face: in its current variant (6.5), or with the Extend tool, with `facing` also
@@ -397,6 +397,10 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
     `Config::MAX_SQUARE_SIDE` blocks, and the highlight covers every face of the cuboid. A third
     click fills it with the selected block as one `PlaceCuboid`. Escape, a right click or
     changing tool drops the cuboid at either stage.
+*   **Click** with Ellipsoid works as with Cube, but the third click fills the ellipsoid inscribed
+    in the cuboid, as one `PlaceEllipsoid`. The highlight covers the oval inscribed in the base
+    while it is set out, then the outside of the ellipsoid. A cell is in the ellipsoid when its
+    centre is inside it or on its surface, so a cubic cuboid gives a ball.
 *   **Right click** removes the highlighted block.
 
 ### 6.2. Undo
@@ -409,6 +413,7 @@ Each edit is a `Transaction`. `History` applies it, keeps the last `Config::undo
 | `PlaceBlock` | Place a block state in an empty cell | Remove it, if the cell still holds that state |
 | `PlaceBlockFacing` | `PlaceBlock` with `facing` set to the hit face, or a stair shaped by the clicked part (6.1) | Same as `PlaceBlock` |
 | `PlaceCuboid` | Place one block state in every empty cell of a cuboid of cells | Remove each placed block whose cell still holds that state |
+| `PlaceEllipsoid` | Place one block state in every empty cell of the ellipsoid inscribed in a box of cells | Remove each placed block whose cell still holds that state |
 | `PlaceSquare` | Place one block state in every empty cell of a box of cells | Remove each placed block whose cell still holds that state |
 | `PlaceOval` | Place one block state in every empty cell of the oval inscribed in a box of cells | Remove each placed block whose cell still holds that state |
 | `RemoveBlock` | Remove the block in a cell | Put it back, if the cell is still empty |

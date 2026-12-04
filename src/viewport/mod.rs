@@ -15,8 +15,8 @@ use crate::models::{Block, BlockType, Face, StateRotation};
 use crate::rendering::{self, Highlight, HighlightShape, Scene, SceneMesh, drawn_faces};
 use crate::textures::TextureLibrary;
 use crate::transactions::{
-    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PlaceCuboid, PlaceOval, PlaceSquare,
-    PushBlocks, RemoveBlock,
+    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PlaceCuboid, PlaceEllipsoid, PlaceOval,
+    PlaceSquare, PushBlocks, RemoveBlock,
 };
 use crate::ui::left_panel::Tool;
 use crate::world::{BlockState, World};
@@ -29,12 +29,13 @@ pub struct Viewport {
     orbit_pivot: Option<Vec3>,
     /// Block meshes of the world being shown.
     scene_mesh: SceneMesh,
-    /// The face the first click of the Square or Oval tool landed on, and
-    /// which of the two it was, while it waits for the second. The
-    /// rectangle lies in that face's plane.
+    /// The face the first click of an area tool (Square, Oval, Cube or
+    /// Ellipsoid) landed on, and which tool it was, while it waits for the
+    /// second. The rectangle lies in that face's plane.
     square_anchor: Option<(Tool, FaceHit)>,
-    /// The corner cell the second click of the Cube tool landed on, opposite
-    /// the anchor in its layer, while the cuboid waits for its height.
+    /// The corner cell the second click of the Cube or Ellipsoid tool landed
+    /// on, opposite the anchor in its layer, while the cuboid waits for its
+    /// height.
     cube_base: Option<IVec3>,
 }
 
@@ -107,8 +108,8 @@ impl Viewport {
         }
 
         // The rectangle of the Square or Oval tool, and the cuboid of the
-        // Cube tool at either stage, is dropped by Escape, a right click, or
-        // leaving the tool.
+        // Cube or Ellipsoid tool at either stage, is dropped by Escape, a
+        // right click, or leaving the tool.
         let square_cancelled = self.square_anchor.is_some()
             && (response.secondary_clicked() || key_pressed(ui, egui::Key::Escape));
         if square_cancelled
@@ -171,16 +172,23 @@ impl Viewport {
         {
             match (self.square_anchor, square_corner) {
                 (None, _) => self.square_anchor = hit.map(|hit| (tool, hit)),
-                (Some(_), corner) if tool == Tool::Cube => match (self.cube_base, corner, cuboid) {
-                    (None, Some(corner), _) => self.cube_base = Some(corner),
-                    (Some(_), _, Some((from, to))) => {
-                        history.execute(world, PlaceCuboid::new(from, to, state.clone()));
-                        self.square_anchor = None;
-                        self.cube_base = None;
+                (Some(_), corner) if tool.fills_volume() => {
+                    match (self.cube_base, corner, cuboid) {
+                        (None, Some(corner), _) => self.cube_base = Some(corner),
+                        (Some(_), _, Some((from, to))) => {
+                            if tool == Tool::Ellipsoid {
+                                history
+                                    .execute(world, PlaceEllipsoid::new(from, to, state.clone()));
+                            } else {
+                                history.execute(world, PlaceCuboid::new(from, to, state.clone()));
+                            }
+                            self.square_anchor = None;
+                            self.cube_base = None;
+                        }
+                        // The cursor gives no corner or height: keep waiting.
+                        _ => {}
                     }
-                    // The cursor gives no corner or height: keep waiting.
-                    _ => {}
-                },
+                }
                 (Some((_, anchor)), Some(corner)) => {
                     let lift = lift(anchor, state);
                     let (from, to) = (anchor.cell + lift, corner + lift);
@@ -199,7 +207,7 @@ impl Viewport {
         {
             match (tool, selected_state.cloned()) {
                 // Handled above.
-                (Tool::Square | Tool::Oval | Tool::Cube, _) => {}
+                (Tool::Square | Tool::Oval | Tool::Cube | Tool::Ellipsoid, _) => {}
                 (Tool::Rotate, _) => {
                     let turned = world
                         .get(hit.cell)
@@ -279,16 +287,25 @@ impl Viewport {
                 grid_bounds: world.grid_bounds(),
                 // A rectangle or oval being set out replaces the face under
                 // the cursor; until the cursor is on its plane it is one
-                // cell. A cuboid with its base set shows as the whole box
-                // it would fill, or as its base while it has no height.
+                // cell. A cuboid or ellipsoid with its base set shows as the
+                // whole shape it would fill, or as its base while it has no
+                // height.
                 highlight: self
                     .square_anchor
                     .map(|(_, anchor)| match (cuboid, self.cube_base) {
                         (Some((from, to)), _) => {
-                            let from = FaceHit { cell: from, ..anchor };
-                            (from, to, HighlightShape::Box)
+                            let from = FaceHit {
+                                cell: from,
+                                ..anchor
+                            };
+                            let shape = if tool == Tool::Ellipsoid {
+                                HighlightShape::Ellipsoid
+                            } else {
+                                HighlightShape::Box
+                            };
+                            (from, to, shape)
                         }
-                        (None, Some(base)) => (anchor, base, HighlightShape::Rectangle),
+                        (None, Some(base)) => (anchor, base, area_shape(tool)),
                         (None, None) => (
                             anchor,
                             square_corner.unwrap_or(anchor.cell),
@@ -305,6 +322,7 @@ impl Viewport {
                             Tool::Square => Config::HIGHLIGHT_SQUARE_COLOR,
                             Tool::Oval => Config::HIGHLIGHT_OVAL_COLOR,
                             Tool::Cube => Config::HIGHLIGHT_CUBE_COLOR,
+                            Tool::Ellipsoid => Config::HIGHLIGHT_ELLIPSOID_COLOR,
                             Tool::Place => Config::HIGHLIGHT_COLOR,
                             Tool::Extend => Config::HIGHLIGHT_FACING_COLOR,
                             Tool::Rotate => Config::HIGHLIGHT_ROTATE_COLOR,
@@ -343,7 +361,7 @@ pub fn key_pressed(ui: &egui::Ui, key: egui::Key) -> bool {
 
 /// The shape of the overlay on a face or flat area `tool` is pointed at.
 fn area_shape(tool: Tool) -> HighlightShape {
-    if tool == Tool::Oval {
+    if tool.fills_round() {
         HighlightShape::Oval
     } else {
         HighlightShape::Rectangle

@@ -1,3 +1,12 @@
+//! The overlay on the face or shape a tool is pointed at. The renderer is
+//! here; the triangles of each [`HighlightShape`] are built in a module of
+//! their own.
+
+mod cuboid;
+mod ellipsoid;
+mod oval;
+mod rectangle;
+
 use eframe::egui;
 use eframe::egui_wgpu::{self, RenderState, wgpu};
 use glam::Mat4;
@@ -6,12 +15,12 @@ use crate::config::Config;
 use crate::constants;
 use crate::models::Face;
 
-use super::common::{face_triangles, oval_face_triangles};
 use super::grid_mesh::Vertex;
 
-/// Most vertices an overlay has: two triangles for each run of cells of the
-/// largest oval, which lies flat so has a run for each cell of one side.
-const MAX_VERTICES: usize = 6 * Config::MAX_SQUARE_SIDE as usize;
+/// Vertices the overlay's buffer starts with room for: two triangles for
+/// each run of cells of the largest flat oval, which has a run for each cell
+/// of one side. The buffer grows for an ellipsoid that needs more.
+const INITIAL_VERTICES: usize = 6 * Config::MAX_SQUARE_SIDE as usize;
 
 /// GPU resources for the placement-target face overlay.
 pub struct HighlightRenderer {
@@ -19,10 +28,24 @@ pub struct HighlightRenderer {
     bind_group: wgpu::BindGroup,
     uniform_buffer: wgpu::Buffer,
     vertex_buffer: wgpu::Buffer,
+    /// Vertices `vertex_buffer` has room for.
+    vertex_capacity: usize,
     vertex_count: u32,
+    /// The overlay the vertex buffer holds, which is rebuilt only when the
+    /// overlay changes.
+    drawn: Option<Highlight>,
 }
 
 impl HighlightRenderer {
+    fn create_vertex_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("highlight_vertices"),
+            size: (std::mem::size_of::<Vertex>() * capacity) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
     pub fn init(render_state: &RenderState) {
         let device = &render_state.device;
 
@@ -61,12 +84,7 @@ impl HighlightRenderer {
             }],
         });
 
-        let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("highlight_vertices"),
-            size: (std::mem::size_of::<Vertex>() * MAX_VERTICES) as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let vertex_buffer = Self::create_vertex_buffer(device, INITIAL_VERTICES);
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("highlight_pipeline_layout"),
@@ -123,7 +141,9 @@ impl HighlightRenderer {
                 bind_group,
                 uniform_buffer,
                 vertex_buffer,
+                vertex_capacity: INITIAL_VERTICES,
                 vertex_count: 0,
+                drawn: None,
             });
     }
 }
@@ -155,12 +175,14 @@ pub enum HighlightShape {
     Oval,
     /// Every face of the box.
     Box,
+    /// The outside of the ellipsoid inscribed in the box.
+    Ellipsoid,
 }
 
 impl egui_wgpu::CallbackTrait for HighlightCallback {
     fn prepare(
         &self,
-        _device: &wgpu::Device,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         _screen_descriptor: &egui_wgpu::ScreenDescriptor,
         _egui_encoder: &mut wgpu::CommandEncoder,
@@ -174,6 +196,10 @@ impl egui_wgpu::CallbackTrait for HighlightCallback {
             0,
             bytemuck::cast_slice(&self.view_proj.to_cols_array()),
         );
+        if self.target == renderer.drawn {
+            return Vec::new();
+        }
+        renderer.drawn = self.target;
         match self.target {
             Some(Highlight {
                 cell,
@@ -182,15 +208,17 @@ impl egui_wgpu::CallbackTrait for HighlightCallback {
                 shape,
                 color,
             }) => {
-                let mut vertices = match shape {
-                    HighlightShape::Rectangle => face_triangles(face, cell, to, color).to_vec(),
-                    HighlightShape::Oval => oval_face_triangles(face, cell, to, color),
-                    HighlightShape::Box => Face::ALL
-                        .into_iter()
-                        .flat_map(|side| face_triangles(side, cell, to, color))
-                        .collect(),
+                let vertices = match shape {
+                    HighlightShape::Rectangle => rectangle::vertices(face, cell, to, color),
+                    HighlightShape::Oval => oval::vertices(face, cell, to, color),
+                    HighlightShape::Box => cuboid::vertices(cell, to, color),
+                    HighlightShape::Ellipsoid => ellipsoid::vertices(cell, to, color),
                 };
-                vertices.truncate(MAX_VERTICES);
+                if vertices.len() > renderer.vertex_capacity {
+                    renderer.vertex_capacity = vertices.len().next_power_of_two();
+                    renderer.vertex_buffer =
+                        HighlightRenderer::create_vertex_buffer(device, renderer.vertex_capacity);
+                }
                 queue.write_buffer(&renderer.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
                 renderer.vertex_count = vertices.len() as u32;
             }

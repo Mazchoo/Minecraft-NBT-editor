@@ -28,10 +28,13 @@ pub enum Tool {
     /// Fills a cuboid with the selected block: two clicks set out its base
     /// like [`Tool::Square`], a third sets its height and places it.
     Cube,
+    /// Fills an ellipsoid with the selected block: set out like
+    /// [`Tool::Cube`], it is the ellipsoid inscribed in that cuboid.
+    Ellipsoid,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 10] = [
+    pub const ALL: [Tool; 11] = [
         Tool::Place,
         Tool::Extend,
         Tool::Rotate,
@@ -42,6 +45,7 @@ impl Tool {
         Tool::Square,
         Tool::Oval,
         Tool::Cube,
+        Tool::Ellipsoid,
     ];
 
     pub fn name(self) -> &'static str {
@@ -56,6 +60,7 @@ impl Tool {
             Tool::Square => "Square",
             Tool::Oval => "Oval",
             Tool::Cube => "Cube",
+            Tool::Ellipsoid => "Ellipsoid",
         }
     }
 
@@ -72,12 +77,27 @@ impl Tool {
             Tool::Square => "H",
             Tool::Oval => "J",
             Tool::Cube => "K",
+            Tool::Ellipsoid => "L",
         }
     }
 
     /// Whether the tool fills an area set out with several clicks.
     pub fn fills_area(self) -> bool {
-        matches!(self, Tool::Square | Tool::Oval | Tool::Cube)
+        matches!(
+            self,
+            Tool::Square | Tool::Oval | Tool::Cube | Tool::Ellipsoid
+        )
+    }
+
+    /// Whether the area the tool fills has a height, set with a third click.
+    pub fn fills_volume(self) -> bool {
+        matches!(self, Tool::Cube | Tool::Ellipsoid)
+    }
+
+    /// Whether the tool fills the round shape inscribed in the box it sets
+    /// out, not the whole box.
+    pub fn fills_round(self) -> bool {
+        matches!(self, Tool::Oval | Tool::Ellipsoid)
     }
 
     /// Whether the tool acts on existing blocks only, so ignores the ground.
