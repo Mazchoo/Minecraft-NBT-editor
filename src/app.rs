@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use eframe::egui;
+use image::RgbaImage;
 
-use crate::block_models::ModelLibrary;
+use crate::block_models::{ModelFiles, ModelLibrary};
 use crate::config::{CONFIG, Config};
 use crate::constants::HOTBAR_LABEL_WIDTH_FRACTION;
 use crate::export;
@@ -31,6 +32,12 @@ struct PendingNbtImport {
     rx: mpsc::Receiver<Result<Imported, StructureError>>,
 }
 
+/// A batch of cached files read by the preload worker.
+enum Preloaded {
+    Models(ModelFiles),
+    Textures(Vec<(String, Arc<RgbaImage>)>),
+}
+
 pub struct App {
     active_tool: Tool,
     search_text: String,
@@ -52,6 +59,9 @@ pub struct App {
     models: ModelLibrary,
     jar_import: Option<PendingJarImport>,
     nbt_import: Option<PendingNbtImport>,
+    /// Batches from the worker reading every cached model and texture ahead
+    /// of use. `None` once it has finished.
+    preload: Option<mpsc::Receiver<Preloaded>>,
 }
 
 impl App {
@@ -66,7 +76,7 @@ impl App {
             );
         }
 
-        Self {
+        let mut app = Self {
             active_tool: Tool::Place,
             search_text: String::new(),
             selected_block: None,
@@ -82,6 +92,54 @@ impl App {
             models,
             jar_import: None,
             nbt_import: None,
+            preload: None,
+        };
+        app.start_preload();
+        app
+    }
+
+    /// Reads every cached model and texture file on a worker thread, so that
+    /// placing or rotating a block for the first time does not wait on the
+    /// disk. A block used before its files arrive reads them itself.
+    ///
+    /// Called whenever the libraries are replaced: dropping the previous
+    /// receiver discards what the old worker read and stops it.
+    fn start_preload(&mut self) {
+        let model_files = self.models.geometry_files();
+        let texture_files = self.textures.files();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for batch in model_files.chunks(Config::PRELOAD_BATCH_FILES) {
+                let read = ModelLibrary::read_geometry_files(batch);
+                if tx.send(Preloaded::Models(read)).is_err() {
+                    return;
+                }
+            }
+            for batch in texture_files.chunks(Config::PRELOAD_BATCH_FILES) {
+                let decoded = TextureLibrary::decode_files(batch);
+                if tx.send(Preloaded::Textures(decoded)).is_err() {
+                    return;
+                }
+            }
+        });
+        self.preload = Some(rx);
+    }
+
+    /// Takes in the batches the preload worker has finished.
+    fn poll_preload(&mut self) {
+        let Some(rx) = &self.preload else {
+            return;
+        };
+        loop {
+            match rx.try_recv() {
+                Ok(Preloaded::Models(files)) => self.models.apply_preloaded(files),
+                Ok(Preloaded::Textures(images)) => self.textures.apply_preloaded(images),
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.preload = None;
+                    return;
+                }
+            }
         }
     }
 
@@ -112,6 +170,7 @@ impl App {
                             .apply_import(imported.models, imported.definitions);
                         self.prune_selected_block();
                         self.world.mark_dirty();
+                        self.start_preload();
                     }
                     Err(err) => log::error!("failed to import jar {}: {err}", path.display()),
                 }
@@ -129,6 +188,7 @@ impl App {
             log::info!("reloaded {} models from cache manifest", self.models.len());
             self.prune_selected_block();
             self.world.mark_dirty();
+            self.start_preload();
         }
     }
 
@@ -377,6 +437,7 @@ impl eframe::App for App {
         self.poll_jar_import();
         self.poll_nbt_import();
         self.poll_model_manifest();
+        self.poll_preload();
         self.history.set_limit(CONFIG.undo_history_limit());
         self.handle_undo_shortcut(ui);
         self.handle_tool_shortcuts(ui);

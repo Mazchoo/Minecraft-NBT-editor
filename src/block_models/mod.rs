@@ -5,7 +5,7 @@ mod model_json;
 
 pub use block_definition::BlockDefinition;
 pub use block_model::BlockModel;
-pub use library::ModelLibrary;
+pub use library::{ModelFiles, ModelLibrary};
 #[allow(unused_imports)]
 // public module API; consumed by `models` once the viewport draws blocks
 pub use library::{ResolvedBlock, ResolvedElement, ResolvedFace, ResolvedPart};

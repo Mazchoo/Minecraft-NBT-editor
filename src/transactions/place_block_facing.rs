@@ -10,7 +10,11 @@ use crate::world::{BlockState, World};
 /// placed against. A block with an `axis` property (logs, pillars) lies along
 /// the axis through the clicked face. A stair takes the shape that sits in
 /// the clicked part of the cell ([`BlockState::stairs_in`]), and is placed
-/// unchanged when that part is the middle of the face. Any other block has
+/// unchanged when that part is the middle of the face. A fence is joined
+/// to sit in the clicked part the same way ([`BlockState::fence_in`]): a
+/// post in the middle of the face, a run across an edge, two arms around a
+/// corner. Any
+/// other block has
 /// `facing` set to the clicked face, so it points away from it. Undo is the
 /// same as for [`PlaceBlock`].
 pub struct PlaceBlockFacing {
@@ -28,6 +32,8 @@ impl PlaceBlockFacing {
             if let Some(shaped) = state.stairs_in(part) {
                 state = shaped;
             }
+        } else if let Some(joined) = state.fence_in(part) {
+            state = joined;
         } else if state.properties.contains_key(AXIS_PROPERTY) {
             state
                 .properties
@@ -146,6 +152,31 @@ mod tests {
         let mut world = World::new();
         PlaceBlockFacing::new(IVec3::ZERO, stairs(), Face::Up, IVec3::NEG_Y).apply(&mut world);
         assert_eq!(world.get(IVec3::ZERO), Some(&stairs()));
+    }
+
+    #[test]
+    fn a_fence_is_joined_by_the_clicked_part_and_gains_no_facing() {
+        let fence = BlockState::new(
+            "oak_fence",
+            ["north", "east", "south", "west"]
+                .map(|side| (side.to_owned(), "true".to_owned()))
+                .into(),
+        );
+        let mut world = World::new();
+        let part = IVec3::new(1, -1, -1);
+        assert_reversible(
+            &mut world,
+            PlaceBlockFacing::new(IVec3::ZERO, fence.clone(), Face::Up, part),
+        );
+        PlaceBlockFacing::new(IVec3::ZERO, fence.clone(), Face::Up, part).apply(&mut world);
+        let placed = world.get(IVec3::ZERO).unwrap();
+        assert_eq!(Some(placed), fence.fence_in(part).as_ref());
+        let joined = |side: &str| placed.properties.get(side).map(String::as_str);
+        assert_eq!(
+            ["north", "east", "south", "west"].map(joined),
+            [Some("true"), Some("true"), Some("false"), Some("false")]
+        );
+        assert!(!placed.properties.contains_key(FACING_PROPERTY));
     }
 
     #[test]

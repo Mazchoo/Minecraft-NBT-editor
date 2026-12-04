@@ -45,6 +45,16 @@ pub const DOWN_PROPERTY: &str = "down";
 /// Value of a boolean blockstate property that is on.
 pub const TRUE_VALUE: &str = "true";
 
+/// Value of a boolean blockstate property that is off.
+pub const FALSE_VALUE: &str = "false";
+
+/// Blockstate properties joining a fence to the block on that side.
+pub const SIDE_PROPERTIES: [&str; 4] = ["north", "east", "south", "west"];
+
+/// Blockstate property joining a vine or fire to the block above, or raising
+/// a wall's post.
+pub const UP_PROPERTY: &str = "up";
+
 /// Blockstate property naming the direction a block points.
 pub const FACING_PROPERTY: &str = "facing";
 
@@ -104,6 +114,8 @@ pub const STAIR_SHAPES: [&str; 5] = [
 
 /// Parts along each side of a cell that the Extend tool tells apart when it
 /// places a stair: 27 in all, the 20 on a corner or an edge each a placement.
+/// A fence is joined by the same parts, the 6 in the middle of a face each a
+/// post.
 pub const STAIR_PLACEMENT_PARTS: i32 = 3;
 
 /// Blockstate values a flip swaps besides directions and sides: the axes

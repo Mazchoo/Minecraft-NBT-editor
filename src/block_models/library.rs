@@ -37,7 +37,15 @@ pub struct ModelLibrary {
     /// Last observed mtime of [`Self::definitions_path`].
     definitions_mtime: Option<SystemTime>,
     resolved: RefCell<HashMap<ResolveKey, Arc<ResolvedBlock>>>,
+    /// Parsed geometry of the model files read so far, by model stem. Filled
+    /// ahead of use by [`Self::apply_preloaded`], so that resolving a block
+    /// does not wait on the disk.
+    geometry: RefCell<HashMap<String, Arc<Vec<ModelElement>>>>,
 }
+
+/// Geometry of model files read off the UI thread by
+/// [`ModelLibrary::read_geometry_files`].
+pub struct ModelFiles(Vec<(String, Arc<Vec<ModelElement>>)>);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ResolveKey {
@@ -127,6 +135,7 @@ impl ModelLibrary {
             block_names: Vec::new(),
             definitions_mtime,
             resolved: RefCell::new(HashMap::new()),
+            geometry: RefCell::new(HashMap::new()),
         };
         library.rebuild_block_names();
         library
@@ -163,6 +172,46 @@ impl ModelLibrary {
         self.manifest_mtime = file_mtime(&self.manifest_path);
         self.replace_definitions(definitions);
         self.definitions_mtime = file_mtime(&self.definitions_path);
+    }
+
+    /// Every model file that holds geometry, by model stem: what
+    /// [`Self::read_geometry_files`] is given to read ahead of use.
+    pub fn geometry_files(&self) -> Vec<(String, PathBuf)> {
+        let stems: HashSet<&str> = self
+            .models
+            .values()
+            .filter_map(BlockModel::elements_from)
+            .collect();
+        stems
+            .into_iter()
+            .filter_map(|stem| {
+                let record = self.models.get(stem)?;
+                Some((stem.to_owned(), self.cache_dir.join(record.file_name())))
+            })
+            .collect()
+    }
+
+    /// Reads and parses `files` (from [`Self::geometry_files`]). Meant for a
+    /// worker thread. A file that cannot be read is left out, and is read
+    /// again, and reported, when a block first needs it.
+    pub fn read_geometry_files(files: &[(String, PathBuf)]) -> ModelFiles {
+        ModelFiles(
+            files
+                .iter()
+                .filter_map(|(stem, path)| {
+                    Some((stem.clone(), Arc::new(read_elements(path).ok()?)))
+                })
+                .collect(),
+        )
+    }
+
+    /// Keeps geometry read by [`Self::read_geometry_files`]. Must not be
+    /// given files listed before the models were last replaced.
+    pub fn apply_preloaded(&mut self, files: ModelFiles) {
+        let mut geometry = self.geometry.borrow_mut();
+        for (stem, elements) in files.0 {
+            geometry.entry(stem).or_insert(elements);
+        }
     }
 
     /// Reloads the dictionaries when `_models.cache.json` or
@@ -333,6 +382,7 @@ impl ModelLibrary {
         self.names = sorted_names(&self.models);
         self.rebuild_block_names();
         self.resolved.borrow_mut().clear();
+        self.geometry.borrow_mut().clear();
     }
 
     fn replace_definitions(&mut self, definitions: HashMap<String, BlockDefinition>) {
@@ -509,19 +559,36 @@ impl ModelLibrary {
         elements_from: &str,
         merged: &BTreeMap<String, String>,
     ) -> Result<Vec<ResolvedElement>, String> {
-        let record = self
-            .models
-            .get(elements_from)
-            .ok_or_else(|| format!("`{elements_from}` is not in the library"))?;
-        let path = self.cache_dir.join(record.file_name());
-        let text = fs::read_to_string(&path).map_err(|err| err.to_string())?;
-        let file: ModelFile = serde_json::from_str(&text).map_err(|err| err.to_string())?;
-        Ok(file
-            .elements
-            .into_iter()
-            .map(|element| bind_element(element, merged))
+        let elements = self.elements_of(elements_from)?;
+        Ok(elements
+            .iter()
+            .map(|element| bind_element(element.clone(), merged))
             .collect())
     }
+
+    /// Geometry of the model `stem`, read from its file the first time
+    /// unless it was preloaded.
+    fn elements_of(&self, stem: &str) -> Result<Arc<Vec<ModelElement>>, String> {
+        if let Some(cached) = self.geometry.borrow().get(stem) {
+            return Ok(Arc::clone(cached));
+        }
+        let record = self
+            .models
+            .get(stem)
+            .ok_or_else(|| format!("`{stem}` is not in the library"))?;
+        let elements = Arc::new(read_elements(&self.cache_dir.join(record.file_name()))?);
+        self.geometry
+            .borrow_mut()
+            .insert(stem.to_owned(), Arc::clone(&elements));
+        Ok(elements)
+    }
+}
+
+/// The elements of the model JSON at `path`.
+fn read_elements(path: &Path) -> Result<Vec<ModelElement>, String> {
+    let text = fs::read_to_string(path).map_err(|err| err.to_string())?;
+    let file: ModelFile = serde_json::from_str(&text).map_err(|err| err.to_string())?;
+    Ok(file.elements)
 }
 
 /// `properties` rewritten so the block has a variant for them, when it has
@@ -873,6 +940,23 @@ mod tests {
             &library.resolve("minecraft:stone", &empty)
         ));
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn preloaded_geometry_is_resolved_without_reading_the_cache() {
+        let dir = temp_dir("model-library-preload");
+        write_model_cache(&dir);
+        let mut library = ModelLibrary::from_cache_dir(&dir);
+        let files = library.geometry_files();
+        // `cube` is the only model with geometry of its own.
+        assert_eq!(files, [("cube".to_owned(), dir.join("cube.json"))]);
+        library.apply_preloaded(ModelLibrary::read_geometry_files(&files));
+        fs::remove_dir_all(dir).ok();
+
+        let resolved = library.resolve("minecraft:stone", &BTreeMap::new());
+        assert_eq!(resolved.parts[0].model, "stone");
+        let faces = &resolved.parts[0].elements[0].faces;
+        assert_eq!(faces["up"].texture.as_deref(), Some("stone"));
     }
 
     #[test]

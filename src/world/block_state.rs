@@ -3,11 +3,12 @@ use std::collections::BTreeMap;
 use glam::IVec3;
 
 use crate::constants::{
-    AXIS_PROPERTY, DEFAULT_NAMESPACE, FACING_PROPERTY, FLIPPED_VALUES, HALF_BOTTOM, HALF_PROPERTY,
-    HALF_TOP, IMPLICIT_FACINGS, ROTATION_PROPERTY, ROTATION_STEPS, SHAPE_PROPERTY,
-    STAIR_INNER_LEFT, STAIR_INNER_RIGHT, STAIR_OUTER_LEFT, STAIR_OUTER_RIGHT, STAIR_STRAIGHT,
-    TURN_PROPERTY,
+    AXIS_PROPERTY, DEFAULT_NAMESPACE, FACING_PROPERTY, FALSE_VALUE, FLIPPED_VALUES, HALF_BOTTOM,
+    HALF_PROPERTY, HALF_TOP, IMPLICIT_FACINGS, ROTATION_PROPERTY, ROTATION_STEPS, SHAPE_PROPERTY,
+    SIDE_PROPERTIES, STAIR_INNER_LEFT, STAIR_INNER_RIGHT, STAIR_OUTER_LEFT, STAIR_OUTER_RIGHT,
+    STAIR_STRAIGHT, TRUE_VALUE, TURN_PROPERTY,
 };
+use crate::models::has_fence_structure::has_fence_structure;
 use crate::models::has_stairs_structure::has_stairs_structure;
 use crate::models::{Face, StateRotation};
 
@@ -155,12 +156,7 @@ impl BlockState {
         if !has_stairs_structure(&self.properties) {
             return None;
         }
-        let across = [(part.z, Face::North), (part.x, Face::West)].map(|(side, low)| match side {
-            0 => None,
-            side if side < 0 => Some(low),
-            _ => Some(low.opposite()),
-        });
-        let (facing, shape) = match (across, part.y) {
+        let (facing, shape) = match (sides_of(part), part.y) {
             ([Some(facing), None] | [None, Some(facing)], side) if side != 0 => {
                 (facing, STAIR_STRAIGHT)
             }
@@ -191,6 +187,32 @@ impl BlockState {
         Some(out)
     }
 
+    /// This fence joined to sit in `part` of its cell: -1, 0 or 1 per axis,
+    /// 0 being the middle. A corner gives the two arms that go around it,
+    /// and so does the middle of a vertical edge. The middle of a
+    /// horizontal edge gives the straight run at right angles to it, and
+    /// the middle of a face a lone post. `None` for a state that is not a
+    /// fence.
+    pub fn fence_in(&self, part: IVec3) -> Option<Self> {
+        if !has_fence_structure(&self.properties) {
+            return None;
+        }
+        let joined = match (sides_of(part), part.y) {
+            ([Some(side), None] | [None, Some(side)], level) if level != 0 => {
+                vec![side, side.opposite()]
+            }
+            ([Some(first), Some(second)], _) => vec![first, second],
+            _ => Vec::new(),
+        };
+        let mut out = self.clone();
+        for side in SIDE_PROPERTIES {
+            let on = joined.iter().any(|face| face.name() == side);
+            let value = if on { TRUE_VALUE } else { FALSE_VALUE };
+            out.properties.insert(side.to_owned(), value.to_owned());
+        }
+        Some(out)
+    }
+
     /// This state mirrored across the plane through the block's centre
     /// parallel to `across`, so that face and its opposite swap. `None` when
     /// its properties cannot express the flip or it changes nothing.
@@ -202,6 +224,17 @@ impl BlockState {
                 properties,
             })
     }
+}
+
+/// The sides of its cell that `part` lies on, north or south first and then
+/// west or east: `None` where it is in the middle. The Extend tool shapes
+/// stairs and fences by them.
+fn sides_of(part: IVec3) -> [Option<Face>; 2] {
+    [(part.z, Face::North), (part.x, Face::West)].map(|(side, low)| match side {
+        0 => None,
+        side if side < 0 => Some(low),
+        _ => Some(low.opposite()),
+    })
 }
 
 /// `properties` flipped across the plane parallel to `across`. `facing` and
@@ -353,6 +386,77 @@ mod tests {
             ("shape", shape),
             ("waterlogged", "false"),
         ])
+    }
+
+    /// A fence joined on the sides named in `joined`, e.g. `"ns"`.
+    fn fence(joined: &str) -> BlockState {
+        let side = |letter: char| {
+            if joined.contains(letter) {
+                "true"
+            } else {
+                "false"
+            }
+        };
+        state(&[
+            ("north", side('n')),
+            ("east", side('e')),
+            ("south", side('s')),
+            ("west", side('w')),
+        ])
+    }
+
+    #[test]
+    fn a_fence_in_the_middle_of_a_face_is_a_post() {
+        for face in Face::ALL {
+            assert_eq!(
+                fence("nesw").fence_in(face.offset()),
+                Some(fence("")),
+                "{face:?}"
+            );
+        }
+        assert_eq!(fence("ns").fence_in(IVec3::ZERO), Some(fence("")));
+    }
+
+    #[test]
+    fn a_fence_on_a_corner_or_a_vertical_edge_goes_around_it() {
+        for (x, z, joined) in [(-1, -1, "nw"), (1, -1, "ne"), (-1, 1, "sw"), (1, 1, "se")] {
+            for y in -1..=1 {
+                assert_eq!(
+                    fence("").fence_in(IVec3::new(x, y, z)),
+                    Some(fence(joined)),
+                    "{x} {y} {z}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_fence_on_a_horizontal_edge_runs_at_right_angles_to_it() {
+        for (x, z, joined) in [(0, -1, "ns"), (0, 1, "ns"), (-1, 0, "ew"), (1, 0, "ew")] {
+            for y in [-1, 1] {
+                assert_eq!(
+                    fence("nesw").fence_in(IVec3::new(x, y, z)),
+                    Some(fence(joined)),
+                    "{x} {y} {z}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_fences_are_joined() {
+        let part = IVec3::new(1, -1, 1);
+        assert_eq!(stair("east", "bottom", "straight").fence_in(part), None);
+        assert_eq!(state(&[]).fence_in(part), None);
+        // Vines join their sides as a fence does, but also the block above.
+        let vine = state(&[
+            ("north", "true"),
+            ("east", "false"),
+            ("south", "false"),
+            ("west", "false"),
+            ("up", "false"),
+        ]);
+        assert_eq!(vine.fence_in(part), None);
     }
 
     #[test]

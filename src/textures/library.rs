@@ -69,6 +69,37 @@ impl TextureLibrary {
         self.decoded.borrow_mut().clear();
     }
 
+    /// The cached file of every texture, by key: what [`Self::decode_files`]
+    /// is given to read ahead of use.
+    pub fn files(&self) -> Vec<(String, PathBuf)> {
+        self.textures
+            .iter()
+            .map(|(key, texture)| (key.clone(), self.cache_dir.join(texture.file_name())))
+            .collect()
+    }
+
+    /// Reads and decodes `files` (from [`Self::files`]). Meant for a worker
+    /// thread. A file that cannot be read is left out, and is read again,
+    /// and reported, when it is first drawn.
+    pub fn decode_files(files: &[(String, PathBuf)]) -> Vec<(String, Arc<RgbaImage>)> {
+        files
+            .iter()
+            .filter_map(|(key, path)| {
+                let image = image::open(path).ok()?;
+                Some((key.clone(), Arc::new(image.to_rgba8())))
+            })
+            .collect()
+    }
+
+    /// Keeps images decoded by [`Self::decode_files`]. Must not be given
+    /// files listed before the textures were last replaced.
+    pub fn apply_preloaded(&mut self, images: Vec<(String, Arc<RgbaImage>)>) {
+        let mut decoded = self.decoded.borrow_mut();
+        for (key, image) in images {
+            decoded.entry(key).or_insert(image);
+        }
+    }
+
     /// Fallback image used when a texture key cannot be resolved.
     pub fn missing_image(&self) -> Arc<RgbaImage> {
         Arc::clone(&self.missing)
@@ -230,6 +261,40 @@ mod tests {
         assert!(Arc::ptr_eq(&pixels, &library.get("stone")));
 
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn preloaded_textures_are_returned_without_reading_the_cache() {
+        let dir = temp_dir("library-preload");
+        let missing_path = dir.join("missing.png");
+        write_png(&missing_path, [255, 0, 255, 255]);
+        write_png(&dir.join("stone.png"), [80, 80, 80, 255]);
+        fs::write(
+            dir.join(crate::constants::TEXTURES_MANIFEST_FILE),
+            r#"{
+                "stone": { "file_name": "stone.png", "format": "png", "has_alpha": false },
+                "gone": { "file_name": "gone.png", "format": "png", "has_alpha": false }
+            }"#,
+        )
+        .unwrap();
+
+        let mut library = TextureLibrary::from_paths(&dir, &missing_path);
+        let mut files = library.files();
+        files.sort();
+        assert_eq!(
+            files,
+            [
+                ("gone".to_owned(), dir.join("gone.png")),
+                ("stone".to_owned(), dir.join("stone.png")),
+            ]
+        );
+        // The unreadable file is skipped, not replaced by the fallback.
+        let decoded = TextureLibrary::decode_files(&files);
+        assert_eq!(decoded.len(), 1);
+        library.apply_preloaded(decoded);
+        fs::remove_dir_all(dir).ok();
+
+        assert_eq!(library.get("stone").get_pixel(0, 0).0, [80, 80, 80, 255]);
     }
 
     #[test]
