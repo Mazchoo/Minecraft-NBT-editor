@@ -79,8 +79,14 @@ impl Config {
     /// oval on, and on the oval a second click would fill.
     pub const HIGHLIGHT_OVAL_COLOR: [f32; 4] = [0.95, 0.35, 0.35, 0.45];
 
-    /// Longest side, in blocks, of a rectangle the Square tool fills, and of
-    /// the rectangle around an oval the Oval tool fills.
+    /// RGBA colour of the overlay on the face the Cube tool would start a
+    /// cuboid on, on its base rectangle, and on the cuboid a third click
+    /// would fill.
+    pub const HIGHLIGHT_CUBE_COLOR: [f32; 4] = [0.6, 0.95, 0.3, 0.45];
+
+    /// Longest side, in blocks, of a rectangle the Square tool fills, of the
+    /// rectangle around an oval the Oval tool fills, and of a cuboid the Cube
+    /// tool fills.
     pub const MAX_SQUARE_SIDE: i32 = 128;
 
     /// Distance, in blocks, the placement overlay floats above the face it

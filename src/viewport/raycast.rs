@@ -63,6 +63,28 @@ impl FaceHit {
         Some(across * (IVec3::ONE - normal.abs()) + self.cell * normal.abs())
     }
 
+    /// The layer of cells the ray `origin + t * dir` points at along the
+    /// line through the centre of the hit face and square to it: the layer
+    /// holding the point of that line the ray passes closest to. Layers are
+    /// counted outwards from the hit cell's own, which is 0. `None` when the
+    /// ray runs along the line or passes closest to it behind `origin`.
+    pub fn layer_on_normal(self, origin: Vec3, dir: Vec3) -> Option<i32> {
+        let normal = self.face.offset().as_vec3();
+        let to_line = self.face_centre() - origin;
+        let along = normal.dot(dir);
+        let length_squared = dir.length_squared();
+        let denom = length_squared - along * along;
+        if denom < DIR_EPS * length_squared.max(1.0) {
+            return None;
+        }
+        // Distance out from the face, in blocks, of the line's nearest point.
+        let height = (along * dir.dot(to_line) - length_squared * normal.dot(to_line)) / denom;
+        if dir.dot(to_line) + along * height < 0.0 {
+            return None;
+        }
+        Some(floor_i(height.clamp(-MAX_DISTANCE, MAX_DISTANCE)) + 1)
+    }
+
     /// Where the ray `origin + t * dir` crosses the plane of the hit face.
     pub fn point_on_ray(self, origin: Vec3, dir: Vec3) -> Vec3 {
         let normal = self.face.offset().as_vec3();
@@ -223,6 +245,30 @@ mod tests {
     fn negative_xz_ground_uses_floor() {
         let hit = pick(Vec3::new(-0.25, 4.0, -1.75), Vec3::NEG_Y, none).unwrap();
         assert_eq!(hit.placement_cell(), IVec3::new(-1, 0, -2));
+    }
+
+    #[test]
+    fn a_level_ray_points_at_the_layer_at_its_own_height() {
+        // The top face of the cell at the origin is at y = 1.
+        let hit = FaceHit {
+            cell: IVec3::ZERO,
+            face: Face::Up,
+        };
+        let layer = |eye_y: f32| hit.layer_on_normal(Vec3::new(-5.0, eye_y, 0.5), Vec3::X);
+        assert_eq!(layer(0.5), Some(0));
+        assert_eq!(layer(1.5), Some(1));
+        assert_eq!(layer(4.25), Some(4));
+        assert_eq!(layer(-2.5), Some(-3));
+    }
+
+    #[test]
+    fn a_ray_along_or_away_from_the_normal_line_points_at_no_layer() {
+        let hit = FaceHit {
+            cell: IVec3::ZERO,
+            face: Face::Up,
+        };
+        assert_eq!(hit.layer_on_normal(Vec3::new(-5.0, 9.0, 0.5), Vec3::NEG_Y), None);
+        assert_eq!(hit.layer_on_normal(Vec3::new(-5.0, 2.5, 0.5), Vec3::NEG_X), None);
     }
 
     #[test]

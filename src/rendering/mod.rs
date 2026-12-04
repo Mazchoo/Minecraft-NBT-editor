@@ -18,7 +18,7 @@ use crate::textures::TextureLibrary;
 use crate::world::GridBounds;
 
 pub use block_mesh::{BlockMesh, BlockVertex, drawn_faces};
-pub use highlight::Highlight;
+pub use highlight::{Highlight, HighlightShape};
 pub use scene_mesh::{MeshUpdates, SceneMesh};
 
 /// What the viewport shows this frame.

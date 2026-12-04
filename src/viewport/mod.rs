@@ -12,11 +12,11 @@ use crate::block_models::ModelLibrary;
 use crate::config::Config;
 use crate::constants::{AXIS_PROPERTY, FACING_PROPERTY, ROTATION_PROPERTY};
 use crate::models::{Block, BlockType, Face, StateRotation};
-use crate::rendering::{self, Highlight, Scene, SceneMesh, drawn_faces};
+use crate::rendering::{self, Highlight, HighlightShape, Scene, SceneMesh, drawn_faces};
 use crate::textures::TextureLibrary;
 use crate::transactions::{
-    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PlaceOval, PlaceSquare, PushBlocks,
-    RemoveBlock,
+    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PlaceCuboid, PlaceOval, PlaceSquare,
+    PushBlocks, RemoveBlock,
 };
 use crate::ui::left_panel::Tool;
 use crate::world::{BlockState, World};
@@ -33,6 +33,9 @@ pub struct Viewport {
     /// which of the two it was, while it waits for the second. The
     /// rectangle lies in that face's plane.
     square_anchor: Option<(Tool, FaceHit)>,
+    /// The corner cell the second click of the Cube tool landed on, opposite
+    /// the anchor in its layer, while the cuboid waits for its height.
+    cube_base: Option<IVec3>,
 }
 
 impl Viewport {
@@ -42,6 +45,7 @@ impl Viewport {
             orbit_pivot: None,
             scene_mesh: SceneMesh::new(),
             square_anchor: None,
+            cube_base: None,
         }
     }
 
@@ -102,8 +106,9 @@ impl Viewport {
             self.orbit_pivot = None;
         }
 
-        // The rectangle of the Square or Oval tool is dropped by Escape, a
-        // right click, or leaving the tool.
+        // The rectangle of the Square or Oval tool, and the cuboid of the
+        // Cube tool at either stage, is dropped by Escape, a right click, or
+        // leaving the tool.
         let square_cancelled = self.square_anchor.is_some()
             && (response.secondary_clicked() || key_pressed(ui, egui::Key::Escape));
         if square_cancelled
@@ -112,6 +117,9 @@ impl Viewport {
                 .is_some_and(|(started, _)| started != tool)
         {
             self.square_anchor = None;
+        }
+        if self.square_anchor.is_none() {
+            self.cube_base = None;
         }
         // The rectangle's second corner follows the cursor across the plane
         // of the first click's face, over blocks and empty space alike.
@@ -122,24 +130,59 @@ impl Viewport {
             let reach = IVec3::splat(Config::MAX_SQUARE_SIDE - 1);
             Some(corner.clamp(anchor.cell - reach, anchor.cell + reach))
         });
+        // As with Place, full blocks started on the ground sink into the
+        // cells below it, and so does any block when the ground is seen from
+        // underneath; anything else goes in the cells outside the face.
+        let lift = |anchor: FaceHit, state: &BlockState| {
+            let on_ground = !world.is_occupied(anchor.cell);
+            let from_below = self.camera.eye().y < 0.0;
+            if on_ground && (from_below || is_full_block(state, models)) {
+                IVec3::ZERO
+            } else {
+                anchor.face.offset()
+            }
+        };
+        // Once a cuboid has its base, its height follows the cursor along
+        // the line square to the base through its second corner, to either
+        // side of the base. These are its opposite corner cells.
+        let cuboid = self
+            .square_anchor
+            .zip(self.cube_base)
+            .zip(selected_state)
+            .and_then(|(((_, anchor), base), state)| {
+                let pos = pointer_pos(&response).filter(|pos| rect.contains(*pos))?;
+                let dir = self.camera.cursor_ray(cursor_ndc(rect, pos), aspect);
+                let corner = FaceHit {
+                    cell: base,
+                    face: anchor.face,
+                };
+                let layer = corner.layer_on_normal(self.camera.eye(), dir)?;
+                let normal = anchor.face.offset();
+                let lift = lift(anchor, state);
+                // The base's own layer: 0 sunk into the ground, else 1.
+                let first = lift.dot(normal);
+                let reach = Config::MAX_SQUARE_SIDE - 1;
+                let layer = layer.clamp(first - reach, first + reach);
+                Some((anchor.cell + lift, base + normal * layer))
+            });
         if tool.fills_area()
             && response.clicked()
             && let Some(state) = selected_state
         {
             match (self.square_anchor, square_corner) {
                 (None, _) => self.square_anchor = hit.map(|hit| (tool, hit)),
+                (Some(_), corner) if tool == Tool::Cube => match (self.cube_base, corner, cuboid) {
+                    (None, Some(corner), _) => self.cube_base = Some(corner),
+                    (Some(_), _, Some((from, to))) => {
+                        history.execute(world, PlaceCuboid::new(from, to, state.clone()));
+                        self.square_anchor = None;
+                        self.cube_base = None;
+                    }
+                    // The cursor gives no corner or height: keep waiting.
+                    _ => {}
+                },
                 (Some((_, anchor)), Some(corner)) => {
-                    // As with Place, full blocks started on the ground sink
-                    // into the cells below it, and so does any block when
-                    // the ground is seen from underneath; anything else
-                    // goes in the cells outside the face.
-                    let on_ground = !world.is_occupied(anchor.cell);
-                    let from_below = self.camera.eye().y < 0.0;
-                    let lift = if on_ground && (from_below || is_full_block(state, models)) {
-                        IVec3::ZERO
-                    } else {
-                        anchor.face.offset()
-                    };
+                    let lift = lift(anchor, state);
                     let (from, to) = (anchor.cell + lift, corner + lift);
                     if tool == Tool::Oval {
                         history.execute(world, PlaceOval::new(from, to, state.clone()));
@@ -156,7 +199,7 @@ impl Viewport {
         {
             match (tool, selected_state.cloned()) {
                 // Handled above.
-                (Tool::Square | Tool::Oval, _) => {}
+                (Tool::Square | Tool::Oval | Tool::Cube, _) => {}
                 (Tool::Rotate, _) => {
                     let turned = world
                         .get(hit.cell)
@@ -236,19 +279,32 @@ impl Viewport {
                 grid_bounds: world.grid_bounds(),
                 // A rectangle or oval being set out replaces the face under
                 // the cursor; until the cursor is on its plane it is one
-                // cell.
+                // cell. A cuboid with its base set shows as the whole box
+                // it would fill, or as its base while it has no height.
                 highlight: self
                     .square_anchor
-                    .map(|(_, anchor)| (anchor, square_corner.unwrap_or(anchor.cell)))
-                    .or(hit.map(|hit| (hit, hit.cell)))
-                    .map(|(from, to)| Highlight {
+                    .map(|(_, anchor)| match (cuboid, self.cube_base) {
+                        (Some((from, to)), _) => {
+                            let from = FaceHit { cell: from, ..anchor };
+                            (from, to, HighlightShape::Box)
+                        }
+                        (None, Some(base)) => (anchor, base, HighlightShape::Rectangle),
+                        (None, None) => (
+                            anchor,
+                            square_corner.unwrap_or(anchor.cell),
+                            area_shape(tool),
+                        ),
+                    })
+                    .or(hit.map(|hit| (hit, hit.cell, area_shape(tool))))
+                    .map(|(from, to, shape)| Highlight {
                         cell: from.cell,
                         to,
                         face: from.face,
-                        oval: tool == Tool::Oval,
+                        shape,
                         color: match tool {
                             Tool::Square => Config::HIGHLIGHT_SQUARE_COLOR,
                             Tool::Oval => Config::HIGHLIGHT_OVAL_COLOR,
+                            Tool::Cube => Config::HIGHLIGHT_CUBE_COLOR,
                             Tool::Place => Config::HIGHLIGHT_COLOR,
                             Tool::Extend => Config::HIGHLIGHT_FACING_COLOR,
                             Tool::Rotate => Config::HIGHLIGHT_ROTATE_COLOR,
@@ -283,6 +339,15 @@ pub fn key_pressed(ui: &egui::Ui, key: egui::Key) -> bool {
             )
         })
     })
+}
+
+/// The shape of the overlay on a face or flat area `tool` is pointed at.
+fn area_shape(tool: Tool) -> HighlightShape {
+    if tool == Tool::Oval {
+        HighlightShape::Oval
+    } else {
+        HighlightShape::Rectangle
+    }
 }
 
 /// Whether `state` fills its whole cell.

@@ -135,16 +135,26 @@ pub struct HighlightCallback {
 }
 
 /// A block face to overlay, and the overlay's RGBA colour. The overlay covers
-/// that face of the whole box of cells between `cell` and `to`, or with
-/// `oval` set, of the cells of the oval inscribed in that box.
+/// the part of the box of cells between `cell` and `to` that `shape` names.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Highlight {
     pub cell: glam::IVec3,
     /// Opposite corner cell of the box; `cell` itself for a single block.
     pub to: glam::IVec3,
     pub face: Face,
-    pub oval: bool,
+    pub shape: HighlightShape,
     pub color: [f32; 4],
+}
+
+/// What a [`Highlight`] covers of its box of cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HighlightShape {
+    /// The highlight's face of the whole box.
+    Rectangle,
+    /// The highlight's face of the cells of the oval inscribed in the box.
+    Oval,
+    /// Every face of the box.
+    Box,
 }
 
 impl egui_wgpu::CallbackTrait for HighlightCallback {
@@ -169,13 +179,16 @@ impl egui_wgpu::CallbackTrait for HighlightCallback {
                 cell,
                 to,
                 face,
-                oval,
+                shape,
                 color,
             }) => {
-                let mut vertices = if oval {
-                    oval_face_triangles(face, cell, to, color)
-                } else {
-                    face_triangles(face, cell, to, color).to_vec()
+                let mut vertices = match shape {
+                    HighlightShape::Rectangle => face_triangles(face, cell, to, color).to_vec(),
+                    HighlightShape::Oval => oval_face_triangles(face, cell, to, color),
+                    HighlightShape::Box => Face::ALL
+                        .into_iter()
+                        .flat_map(|side| face_triangles(side, cell, to, color))
+                        .collect(),
                 };
                 vertices.truncate(MAX_VERTICES);
                 queue.write_buffer(&renderer.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
