@@ -75,6 +75,10 @@ impl Config {
     /// rectangle on, and on the rectangle a second click would fill.
     pub const HIGHLIGHT_SQUARE_COLOR: [f32; 4] = [0.2, 0.9, 0.8, 0.45];
 
+    /// RGBA colour of the overlay on the rectangle of blocks a second right
+    /// click with the Square tool would remove.
+    pub const HIGHLIGHT_DELETE_COLOR: [f32; 4] = [1.0, 0.1, 0.1, 0.6];
+
     /// RGBA colour of the overlay on the face the Oval tool would start an
     /// oval on, and on the oval a second click would fill.
     pub const HIGHLIGHT_OVAL_COLOR: [f32; 4] = [0.95, 0.35, 0.35, 0.45];
@@ -89,7 +93,8 @@ impl Config {
     /// third click would fill.
     pub const HIGHLIGHT_ELLIPSOID_COLOR: [f32; 4] = [0.95, 0.4, 0.85, 0.45];
 
-    /// Longest side, in blocks, of a rectangle the Square tool fills, of the
+    /// Longest side, in blocks, of a rectangle the Square tool fills or
+    /// clears, of the
     /// rectangle around an oval the Oval tool fills, of a cuboid the Cube
     /// tool fills, and of the cuboid around an ellipsoid the Ellipsoid tool
     /// fills.

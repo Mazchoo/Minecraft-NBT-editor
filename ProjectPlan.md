@@ -402,6 +402,12 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
     while it is set out, then the outside of the ellipsoid. A cell is in the ellipsoid when its
     centre is inside it or on its surface, so a cubic cuboid gives a ball.
 *   **Right click** removes the highlighted block.
+*   **Right click** with Square, while no rectangle is being set out, sets the first corner of a
+    rectangle of blocks to remove instead. The rectangle lies in the layer of the clicked block
+    (on the ground, the cells below it); its opposite corner follows the cursor as when placing,
+    and the highlight covers it in `Config::HIGHLIGHT_DELETE_COLOR`. A second right click removes
+    every block in it as one `RemoveSquare`. Escape, a left click or changing tool drops the
+    rectangle instead.
 
 ### 6.2. Undo
 
@@ -416,6 +422,7 @@ Each edit is a `Transaction`. `History` applies it, keeps the last `Config::undo
 | `PlaceEllipsoid` | Place one block state in every empty cell of the ellipsoid inscribed in a box of cells | Remove each placed block whose cell still holds that state |
 | `PlaceSquare` | Place one block state in every empty cell of a box of cells | Remove each placed block whose cell still holds that state |
 | `PlaceOval` | Place one block state in every empty cell of the oval inscribed in a box of cells | Remove each placed block whose cell still holds that state |
+| `RemoveSquare` | Remove the block in every occupied cell of a box of cells | Put each back, if its cell is still empty |
 | `RemoveBlock` | Remove the block in a cell | Put it back, if the cell is still empty |
 | `ChangeVariant` | Replace a block's properties with those of another variant (6.8) or of the turned state (6.6) | Restore the state, if the cell still holds the changed one |
 | `PushBlocks` | Move a block and the row behind it one cell away from the hit face | Move them back, if each still holds its pushed block and the emptied cell is still empty |

@@ -13,6 +13,7 @@ mod place_oval;
 mod place_square;
 mod push_blocks;
 mod remove_block;
+mod remove_square;
 
 use std::collections::VecDeque;
 
@@ -25,6 +26,7 @@ pub use place_oval::PlaceOval;
 pub use place_square::PlaceSquare;
 pub use push_blocks::PushBlocks;
 pub use remove_block::RemoveBlock;
+pub use remove_square::RemoveSquare;
 
 use crate::world::World;
 

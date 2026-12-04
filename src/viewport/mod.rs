@@ -16,7 +16,7 @@ use crate::rendering::{self, Highlight, HighlightShape, Scene, SceneMesh, drawn_
 use crate::textures::TextureLibrary;
 use crate::transactions::{
     ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PlaceCuboid, PlaceEllipsoid, PlaceOval,
-    PlaceSquare, PushBlocks, RemoveBlock,
+    PlaceSquare, PushBlocks, RemoveBlock, RemoveSquare,
 };
 use crate::ui::left_panel::Tool;
 use crate::world::{BlockState, World};
@@ -37,6 +37,10 @@ pub struct Viewport {
     /// on, opposite the anchor in its layer, while the cuboid waits for its
     /// height.
     cube_base: Option<IVec3>,
+    /// The face the first right click of the Square tool landed on, while
+    /// the rectangle of blocks to remove waits for the second. The
+    /// rectangle is in the layer of that face's cell.
+    delete_anchor: Option<FaceHit>,
 }
 
 impl Viewport {
@@ -47,6 +51,7 @@ impl Viewport {
             scene_mesh: SceneMesh::new(),
             square_anchor: None,
             cube_base: None,
+            delete_anchor: None,
         }
     }
 
@@ -122,15 +127,24 @@ impl Viewport {
         if self.square_anchor.is_none() {
             self.cube_base = None;
         }
-        // The rectangle's second corner follows the cursor across the plane
+        // The rectangle of blocks the Square tool would remove is dropped by
+        // Escape, a left click, or leaving the tool.
+        let delete_cancelled = self.delete_anchor.is_some()
+            && (response.clicked() || key_pressed(ui, egui::Key::Escape));
+        if delete_cancelled || tool != Tool::Square {
+            self.delete_anchor = None;
+        }
+        // A rectangle's second corner follows the cursor across the plane
         // of the first click's face, over blocks and empty space alike.
-        let square_corner = self.square_anchor.and_then(|(_, anchor)| {
+        let corner_of = |anchor: FaceHit| {
             let pos = pointer_pos(&response).filter(|pos| rect.contains(*pos))?;
             let dir = self.camera.cursor_ray(cursor_ndc(rect, pos), aspect);
             let corner = anchor.layer_cell_on_ray(self.camera.eye(), dir)?;
             let reach = IVec3::splat(Config::MAX_SQUARE_SIDE - 1);
             Some(corner.clamp(anchor.cell - reach, anchor.cell + reach))
-        });
+        };
+        let square_corner = self.square_anchor.and_then(|(_, anchor)| corner_of(anchor));
+        let delete_corner = self.delete_anchor.and_then(corner_of);
         // As with Place, full blocks started on the ground sink into the
         // cells below it, and so does any block when the ground is seen from
         // underneath; anything else goes in the cells outside the face.
@@ -168,6 +182,7 @@ impl Viewport {
             });
         if tool.fills_area()
             && response.clicked()
+            && !delete_cancelled
             && let Some(state) = selected_state
         {
             match (self.square_anchor, square_corner) {
@@ -264,17 +279,34 @@ impl Viewport {
             }
         }
 
-        // Right click deletes the highlighted block. A ground hit targets the
-        // virtual cell at `y = -1`, which is never occupied, so it is a no-op.
         let mut hit = hit;
-        if response.secondary_clicked()
-            && !square_cancelled
-            && let Some(target) = hit
-            && history.execute(world, RemoveBlock::new(target.cell))
-        {
-            hit = None;
-            ui.ctx().request_repaint();
+        if response.secondary_clicked() && !square_cancelled {
+            if tool == Tool::Square {
+                // Right click with the Square tool sets out a rectangle of
+                // blocks to remove, in the layer of the clicked block: the
+                // first click is one corner, the second the opposite one.
+                match (self.delete_anchor, delete_corner) {
+                    (None, _) => self.delete_anchor = hit,
+                    (Some(anchor), Some(corner)) => {
+                        history.execute(world, RemoveSquare::new(anchor.cell, corner));
+                        self.delete_anchor = None;
+                        hit = None;
+                        ui.ctx().request_repaint();
+                    }
+                    // The cursor is off the rectangle's plane: keep waiting.
+                    (Some(_), None) => {}
+                }
+            } else if let Some(target) = hit
+                && history.execute(world, RemoveBlock::new(target.cell))
+            {
+                // Right click deletes the highlighted block. A ground hit
+                // targets the virtual cell at `y = -1`, which is never
+                // occupied, so it is a no-op.
+                hit = None;
+                ui.ctx().request_repaint();
+            }
         }
+        let deleting = self.delete_anchor.is_some();
 
         self.scene_mesh.update(world, models, textures);
 
@@ -289,29 +321,36 @@ impl Viewport {
                 // the cursor; until the cursor is on its plane it is one
                 // cell. A cuboid or ellipsoid with its base set shows as the
                 // whole shape it would fill, or as its base while it has no
-                // height.
+                // height. A rectangle of blocks to remove shows the same
+                // way, on the faces of those blocks.
                 highlight: self
-                    .square_anchor
-                    .map(|(_, anchor)| match (cuboid, self.cube_base) {
-                        (Some((from, to)), _) => {
-                            let from = FaceHit {
-                                cell: from,
-                                ..anchor
-                            };
-                            let shape = if tool == Tool::Ellipsoid {
-                                HighlightShape::Ellipsoid
-                            } else {
-                                HighlightShape::Box
-                            };
-                            (from, to, shape)
-                        }
-                        (None, Some(base)) => (anchor, base, area_shape(tool)),
-                        (None, None) => (
-                            anchor,
-                            square_corner.unwrap_or(anchor.cell),
-                            area_shape(tool),
-                        ),
+                    .delete_anchor
+                    .map(|anchor| {
+                        let corner = delete_corner.unwrap_or(anchor.cell);
+                        (anchor, corner, HighlightShape::Rectangle)
                     })
+                    .or(self
+                        .square_anchor
+                        .map(|(_, anchor)| match (cuboid, self.cube_base) {
+                            (Some((from, to)), _) => {
+                                let from = FaceHit {
+                                    cell: from,
+                                    ..anchor
+                                };
+                                let shape = if tool == Tool::Ellipsoid {
+                                    HighlightShape::Ellipsoid
+                                } else {
+                                    HighlightShape::Box
+                                };
+                                (from, to, shape)
+                            }
+                            (None, Some(base)) => (anchor, base, area_shape(tool)),
+                            (None, None) => (
+                                anchor,
+                                square_corner.unwrap_or(anchor.cell),
+                                area_shape(tool),
+                            ),
+                        }))
                     .or(hit.map(|hit| (hit, hit.cell, area_shape(tool))))
                     .map(|(from, to, shape)| Highlight {
                         cell: from.cell,
@@ -319,6 +358,7 @@ impl Viewport {
                         face: from.face,
                         shape,
                         color: match tool {
+                            _ if deleting => Config::HIGHLIGHT_DELETE_COLOR,
                             Tool::Square => Config::HIGHLIGHT_SQUARE_COLOR,
                             Tool::Oval => Config::HIGHLIGHT_OVAL_COLOR,
                             Tool::Cube => Config::HIGHLIGHT_CUBE_COLOR,
