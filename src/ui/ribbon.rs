@@ -4,8 +4,10 @@ use eframe::egui;
 
 use crate::constants::{EXPORT_FILE_NAME, GLB_EXPORT_FILE_NAME, OBJ_EXPORT_FILE_NAME};
 
-/// A File menu command the user picked a file for.
+/// A menu command, with the file the user picked for it where it needs one.
 pub enum Action {
+    /// Return the camera to the view it starts with, as the Q key does.
+    ResetView,
     SetJar(PathBuf),
     ImportNbt(PathBuf),
     ExportNbt(PathBuf),
@@ -123,6 +125,15 @@ pub fn show(
                 if confirmed {
                     action = Some(Action::ClearDesign);
                 }
+            }
+        });
+        ui.menu_button("View", |ui| {
+            if ui
+                .add(egui::Button::new("Reset View").shortcut_text("Q"))
+                .clicked()
+            {
+                ui.close();
+                action = Some(Action::ResetView);
             }
         });
         let busy_label = match (busy.jar, busy.nbt) {

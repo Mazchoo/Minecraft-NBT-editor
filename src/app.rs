@@ -472,6 +472,7 @@ impl eframe::App for App {
                 Some(ribbon::Action::ExportObj(path)) => self.export_obj(&path),
                 Some(ribbon::Action::ExportGlb(path)) => self.export_glb(&path),
                 Some(ribbon::Action::ClearDesign) => self.clear_design(),
+                Some(ribbon::Action::ResetView) => self.viewport.reset_view(),
                 None => return,
             }
             ui.ctx().request_repaint();

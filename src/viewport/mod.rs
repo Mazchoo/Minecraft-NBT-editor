@@ -69,6 +69,12 @@ impl Viewport {
         }
     }
 
+    /// Returns the camera to the view it starts with.
+    pub fn reset_view(&mut self) {
+        self.camera = Camera::default();
+        self.orbit_pivot = None;
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -113,8 +119,7 @@ impl Viewport {
 
         // Q: return the camera to the view it starts with.
         if key_pressed(ui, egui::Key::Q) {
-            self.camera = Camera::default();
-            self.orbit_pivot = None;
+            self.reset_view();
         }
 
         // The rectangle of the Square or Oval tool, and the cuboid of the
