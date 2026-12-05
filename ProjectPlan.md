@@ -372,11 +372,17 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
     tool, **H** to the Square tool, **J** to the Oval tool, **K** to the Cube tool and **L** to the Ellipsoid tool. The hotbar shows the active tool at its left end. The keys are ignored while a text field
     has keyboard focus.
 *   **Click** with Place or Extend places the selected block in the empty cell outside the
-    highlighted face: in its current variant (6.5), or with the Extend tool, with `facing` also
-    set to the hit face.
+    highlighted face: in its current variant (6.5). The Extend tool always rests the bottom of
+    the block on the hit face. The block is stood upright when it has a state for that (`axis=y`,
+    or else `facing=up`), then turned as the Rotate tool turns it (6.6): not at all on top of a
+    block, a quarter turn against a side, a half turn under one. A state that draws the turned
+    block is used when there is one (`facing`, `axis`, a stair's `half=top`); otherwise the block
+    keeps its state and takes a free turn.
 *   **Click** with Extend and a stair selected (a state with `facing`, `half` and a stair `shape`)
-    shapes the stair by where on the face the click lands. The new cell is cut into 3 × 3 × 3
-    parts; the click picks one of the 9 against the hit face:
+    shapes the stair by where on the face the click lands, before it is turned. The new cell is
+    cut into 3 × 3 × 3 parts; the click picks one of the 9 against the hit face. The table reads
+    with the hit face as the floor, so "horizontal" is along the face and the stair's `half` is
+    always the one against it:
 
     | Part | Stair placed |
     | --- | --- |
@@ -384,7 +390,8 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
     | Middle of a horizontal edge (8) | Straight, `facing` that edge; `half` from the edge's height |
     | Middle of a vertical edge (4) | Inner corner around that edge; `half` unchanged |
     | Middle of the face | The selected variant, unchanged |
-*   **Click** with Extend and a fence or wall selected (6.5) joins it by the same parts. A wall's
+*   **Click** with Extend and a fence or wall selected (6.5) joins it by the same parts, again
+    with the hit face as the floor: the post stands out from the face. A wall's
     arms are `tall` and its post is always raised:
 
     | Part | Fence or wall placed |
@@ -542,9 +549,14 @@ about every face. The result is the first of these that applies (`viewport::rota
 
 *   A free turn is applied to every part after the part's own rotation (5.6). Free turns add up,
     and a turn that brings the block back to how a state draws it removes the property.
-*   `editor_turn` is not a blockstate property and is not written to NBT. Exported NBT stores
-    the orientation the free turn gives instead (`BlockState::exported`), for mods that turn
-    blocks vanilla cannot:
+*   `editor_turn` is not a blockstate property and is not written to NBT. A state with a free
+    turn, or with a `facing` the block has no variant for, is exported as the state of the block
+    that is drawn the same (`export::nbt::written_state`): with the same textures if there is
+    one, or else the same shape, and of several the one that changes the fewest properties. A
+    trapdoor turned to stand against a wall is written `open=true`; a turned stone block is
+    written as plain stone. Only when no state of the block is drawn like it does exported NBT
+    store the orientation the free turn gives instead (`BlockState::exported`), for mods that
+    turn blocks vanilla cannot:
     *   `facing` takes the direction the turn moves it to, whether or not the block has a variant
         for it: a door laid flat is `facing=up`.
     *   A state without `facing` has its `axis` turned.

@@ -22,30 +22,116 @@ use crate::constants::{
 use crate::import::nbt::{
     StructureError, block_entries, has_several_palettes, is_air, palette_entries, read_block,
 };
+use crate::block_models::ModelLibrary;
+use crate::models::Block;
 use crate::nbt::{Compound, Document, List, Tag};
+use crate::rendering::drawn_faces;
 use crate::world::{BlockState, World};
 
 /// Writes `world` to `path` as a gzipped structure file. `source` is the
-/// file the world was imported from, if it was.
-pub fn save(world: &World, source: Option<&Document>, path: &Path) -> Result<(), StructureError> {
-    fs::write(path, to_bytes(world, source)?)?;
+/// file the world was imported from, if it was. A state the editor added is
+/// written as the blockstate `models` draws the same ([`written_state`]).
+pub fn save(
+    world: &World,
+    source: Option<&Document>,
+    path: &Path,
+    models: &ModelLibrary,
+) -> Result<(), StructureError> {
+    let written = |state: &BlockState| written_state(state, models);
+    fs::write(path, gzipped(&to_document_as(world, source, &written)?)?)?;
     Ok(())
 }
 
 /// `world` as a gzipped structure file, compressed the way Minecraft
 /// compresses it.
+#[cfg(test)]
 pub fn to_bytes(world: &World, source: Option<&Document>) -> Result<Vec<u8>, StructureError> {
-    let raw = to_document(world, source)?.to_bytes()?;
+    gzipped(&to_document(world, source)?)
+}
+
+fn gzipped(document: &Document) -> Result<Vec<u8>, StructureError> {
+    let raw = document.to_bytes()?;
     let mut encoder = GzBuilder::new().write(Vec::new(), Compression::default());
     encoder.write_all(&raw)?;
     Ok(encoder.finish()?)
 }
 
-/// `world` as a structure, starting from `source`.
+/// `world` as a structure, starting from `source`, with no model library
+/// to choose blockstates by ([`BlockState::exported`]).
+#[cfg(test)]
+pub fn to_document(world: &World, source: Option<&Document>) -> Result<Document, StructureError> {
+    to_document_as(world, source, &BlockState::exported)
+}
+
+/// The blockstate `state` is written as: one Minecraft has, drawn like the
+/// state is in the editor.
+///
+/// A state that is one of the block's own and has no free turn is written
+/// as it is. Otherwise, of the block's states, the one drawn the same is
+/// written: with the same textures if there is one, or else with the same
+/// shape, and of several the one that changes the fewest properties. A
+/// trapdoor turned to stand against a wall is written `open=true`, a log
+/// laid down with its `axis`. When no state of the block is drawn like it,
+/// the free turn is written into `facing` or `axis`
+/// ([`BlockState::exported`]).
+pub fn written_state(state: &BlockState, models: &ModelLibrary) -> BlockState {
+    let base = state.with_turn(crate::models::StateRotation::IDENTITY);
+    let variants = models.states(&state.name);
+    let is_variant = |candidate: &BlockState| {
+        variants.iter().any(|variant| {
+            variant
+                .iter()
+                .all(|(name, value)| candidate.properties.get(name) == Some(value))
+        })
+    };
+    if base == *state && is_variant(state) {
+        return base;
+    }
+    let drawn = |state: &BlockState| {
+        Block::from_resolved(
+            state.name.as_str(),
+            &models.resolve(&state.name, &state.properties),
+        )
+    };
+    let mut candidates: Vec<BlockState> = variants
+        .iter()
+        .map(|variant| {
+            let mut candidate = base.clone();
+            candidate.properties.extend(variant.clone());
+            candidate
+        })
+        .collect();
+    let changes = |candidate: &BlockState| {
+        candidate
+            .properties
+            .iter()
+            .filter(|(name, value)| base.properties.get(*name) != Some(*value))
+            .count()
+    };
+    candidates.sort_by_key(changes);
+    let target = drawn(state);
+    [true, false]
+        .into_iter()
+        .find_map(|textured| {
+            let wanted = drawn_faces(&target, textured);
+            candidates
+                .iter()
+                .find(|candidate| drawn_faces(&drawn(candidate), textured) == wanted)
+        })
+        .cloned()
+        .unwrap_or_else(|| state.exported())
+}
+
+/// `world` as a structure, starting from `source`. `written` gives the
+/// blockstate each state the editor added is written as.
 ///
 /// `world` must have been built from `source`: its palette starts with the
 /// entries of the file's.
-pub fn to_document(world: &World, source: Option<&Document>) -> Result<Document, StructureError> {
+fn to_document_as(
+    world: &World,
+    source: Option<&Document>,
+    written: &dyn Fn(&BlockState) -> BlockState,
+) -> Result<Document, StructureError> {
     let mut document = source.cloned().unwrap_or_else(empty_structure);
     let root = &mut document.root;
     let palette = world.palette();
@@ -100,7 +186,7 @@ pub fn to_document(world: &World, source: Option<&Document>) -> Result<Document,
 
     let several = has_several_palettes(root)?;
     for &index in &added {
-        let entry = palette_tag(&palette[index as usize]);
+        let entry = palette_tag(&written(&palette[index as usize]));
         if several {
             let palettes = root
                 .get_mut(STRUCTURE_PALETTES_TAG)
@@ -157,8 +243,6 @@ fn pos_tag(pos: IVec3) -> Tag {
 fn palette_tag(state: &BlockState) -> Tag {
     let mut entry = Compound::new();
     entry.set(PALETTE_NAME_TAG, Tag::string(&state.name));
-    // The editor's free turn is written as the orientation it gives.
-    let state = state.exported();
     if !state.properties.is_empty() {
         let mut properties = Compound::new();
         for (name, value) in &state.properties {

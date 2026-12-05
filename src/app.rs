@@ -455,7 +455,7 @@ impl App {
 
     /// Writes the world to `path` as a structure file.
     fn export_nbt(&self, path: &Path) {
-        match export::nbt::save(&self.world, self.source.as_ref(), path) {
+        match export::nbt::save(&self.world, self.source.as_ref(), path, &self.models) {
             Ok(()) => log::info!(
                 "exported {} blocks to {}",
                 self.world.blocks().count(),

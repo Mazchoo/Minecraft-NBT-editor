@@ -6,7 +6,6 @@
 
 mod change_variant;
 mod place_block;
-mod place_block_facing;
 mod place_cuboid;
 mod place_ellipsoid;
 mod place_oval;
@@ -22,7 +21,6 @@ use std::collections::VecDeque;
 
 pub use change_variant::ChangeVariant;
 pub use place_block::PlaceBlock;
-pub use place_block_facing::PlaceBlockFacing;
 pub use place_cuboid::PlaceCuboid;
 pub use place_ellipsoid::PlaceEllipsoid;
 pub use place_oval::PlaceOval;

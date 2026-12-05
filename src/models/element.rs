@@ -342,6 +342,11 @@ impl StateRotation {
         self.axes[0].as_vec3() * v.x + self.axes[1].as_vec3() * v.y + self.axes[2].as_vec3() * v.z
     }
 
+    /// The cell offset `v` after the rotation.
+    pub fn turn_offset(self, v: IVec3) -> IVec3 {
+        self.axes[0] * v.x + self.axes[1] * v.y + self.axes[2] * v.z
+    }
+
     /// Rotates `point` about the block centre `(8, 8, 8)`.
     pub fn apply(self, point: Vec3) -> Vec3 {
         self.turn(point - Vec3::splat(8.0)) + Vec3::splat(8.0)

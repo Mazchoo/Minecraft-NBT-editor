@@ -14,7 +14,7 @@ use crate::models::{Block, BlockType, Face, StateRotation};
 use crate::rendering::{self, Highlight, HighlightShape, Scene, SceneMesh, drawn_faces};
 use crate::textures::TextureLibrary;
 use crate::transactions::{
-    ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PlaceCuboid, PlaceEllipsoid, PlaceOval,
+    ChangeVariant, History, PlaceBlock, PlaceCuboid, PlaceEllipsoid, PlaceOval,
     PlaceSquare, PushBlocks, RemoveBlock, RemoveCuboid, RemoveEllipsoid, RemoveOval, RemoveSquare,
 };
 use crate::ui::left_panel::Tool;
@@ -294,7 +294,8 @@ impl Viewport {
                     let part = response.interact_pointer_pos().map_or(IVec3::ZERO, |pos| {
                         hit.placement_part(hit_point(&self.camera, pos, rect, aspect, hit))
                     });
-                    history.execute(world, PlaceBlockFacing::new(cell, state, hit.face, part));
+                    let state = resting_on(&state, hit.face, part, models);
+                    history.execute(world, PlaceBlock::new(cell, state));
                 }
                 (Tool::Place | Tool::Extend, None) => {}
             }
@@ -566,6 +567,77 @@ fn rotated(state: &BlockState, about: Face, models: &ModelLibrary) -> Option<Blo
     (turned != *state).then_some(turned)
 }
 
+/// `state` as the Extend tool places it against `face`, the face of the
+/// neighbouring block its cell sits against: always with the bottom of the
+/// block on that face. `part` is the part of the cell that was clicked
+/// ([`FaceHit::placement_part`]).
+///
+/// The block is first stood upright ([`upright`]) and shaped as if `face`
+/// were the floor under it: a stair takes the shape that sits in the clicked
+/// part ([`BlockState::stairs_in`]), a fence or wall is joined towards it
+/// ([`BlockState::fence_in`], [`BlockState::wall_in`]). It is then turned as
+/// it is drawn ([`rotated`]) so its bottom goes from the floor to `face`: not
+/// at all on top of a block, a quarter turn against a side, a half turn
+/// under one. A turn no blockstate draws is kept as a free turn.
+fn resting_on(state: &BlockState, face: Face, part: IVec3, models: &ModelLibrary) -> BlockState {
+    let (about, quarter_turns) = floor_turn(face);
+    // The clicked part as the block sees it before it is turned.
+    let back = StateRotation::quarter_turn(about.opposite());
+    let part = (0..quarter_turns).fold(part, |part, _| back.turn_offset(part));
+
+    let mut placed = upright(state, models);
+    if let Some(shaped) = placed
+        .stairs_in(part)
+        .or_else(|| placed.fence_in(part))
+        .or_else(|| placed.wall_in(part))
+    {
+        placed = shaped;
+    }
+    for _ in 0..quarter_turns {
+        if let Some(turned) = rotated(&placed, about, models) {
+            placed = turned;
+        }
+    }
+    placed
+}
+
+/// The quarter turns that carry a block's bottom from the floor to `face` of
+/// the block beside it: the axis they are about ([`rotated`]) and how many.
+fn floor_turn(face: Face) -> (Face, usize) {
+    match face {
+        Face::Up => (Face::East, 0),
+        Face::Down => (Face::East, 2),
+        side => (
+            Face::ALL
+                .into_iter()
+                .find(|about| Face::Up.turned_about(*about) == side)
+                .unwrap_or(Face::East),
+            1,
+        ),
+    }
+}
+
+/// `state` standing upright, when the block has a state that says so: `axis`
+/// set to `y`, or else `facing` set to `up`. A block whose `facing` only
+/// turns it about the vertical (a furnace, a door, a stair) is upright as
+/// it is.
+fn upright(state: &BlockState, models: &ModelLibrary) -> BlockState {
+    let states = models.states(&state.name);
+    for (property, value) in [(AXIS_PROPERTY, "y"), (FACING_PROPERTY, "up")] {
+        if state.properties.contains_key(property) {
+            let mut out = state.clone();
+            if states
+                .iter()
+                .any(|variant| variant.get(property).is_some_and(|v| v == value))
+            {
+                out.properties.insert(property.to_owned(), value.to_owned());
+            }
+            return out;
+        }
+    }
+    state.clone()
+}
+
 fn placement_hit(
     camera: &Camera,
     response: &egui::Response,
@@ -810,6 +882,56 @@ mod tests {
     }
 
     #[test]
+    fn extend_rests_the_bottom_of_a_door_on_every_face() {
+        let (models, dir) = door_models();
+        let door = state("door", &[("facing", "south"), ("powered", "false")]);
+        for face in Face::ALL {
+            let placed = resting_on(&door, face, -face.offset(), &models);
+            // The door keeps its state, and its bottom is against the face.
+            assert_eq!(placed.with_turn(StateRotation::IDENTITY), door, "{face:?}");
+            assert_eq!(Face::Down.rotate(placed.turn()), face.opposite(), "{face:?}");
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn extend_shapes_a_fence_by_the_clicked_part_before_turning_it() {
+        let models = models();
+        let fence = BlockState::new(
+            "oak_fence",
+            ["north", "east", "south", "west"]
+                .map(|side| (side.to_owned(), "false".to_owned()))
+                .into(),
+        );
+        // On top of a block: joined towards the clicked edge, not turned.
+        let part = IVec3::new(1, -1, 0);
+        assert_eq!(
+            Some(resting_on(&fence, Face::Up, part, &models)),
+            fence.fence_in(part)
+        );
+        // Against the east face, clicked at its top edge: the post sticks
+        // out of the face and its one arm points up.
+        let placed = resting_on(&fence, Face::East, IVec3::new(-1, 1, 0), &models);
+        assert_eq!(Face::Down.rotate(placed.turn()), Face::West);
+        let arms: Vec<Face> = Face::ALL
+            .into_iter()
+            .filter(|side| placed.properties.get(side.name()).is_some_and(|v| v == "true"))
+            .collect();
+        assert_eq!(arms.len(), 1);
+        assert_eq!(arms[0].rotate(placed.turn()), Face::Up);
+    }
+
+    #[test]
+    fn extend_stands_a_block_upright_only_when_it_has_that_state() {
+        let (models, dir) = door_models();
+        // A door has no `facing=up`: it keeps the way it faces.
+        let door = state("door", &[("facing", "west")]);
+        assert_eq!(upright(&door, &models), door);
+        assert_eq!(resting_on(&door, Face::Up, IVec3::NEG_Y, &models), door);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn four_turns_return_to_the_same_drawing() {
         let models = models();
         for id in ["creeper_head", "creeper_wall_head", "chest", "stone"] {
@@ -824,5 +946,31 @@ mod tests {
                 "{id}"
             );
         }
+    }
+
+    #[test]
+    fn a_turned_block_is_exported_as_the_state_drawn_like_it() {
+        use crate::export::nbt::written_state;
+        let (models, dir) = door_models();
+        let door = state("door", &[("facing", "east")]);
+        // Turned about the vertical: the variant that draws it.
+        let spun = door.with_turn(StateRotation::quarter_turn(Face::Up));
+        assert_eq!(written_state(&spun, &models), state("door", &[("facing", "south")]));
+        // A `facing` the door has no variant for, turned back upright.
+        let stood = state("door", &[("facing", "up")])
+            .with_turn(StateRotation::between(Face::Up, Face::East));
+        assert_eq!(written_state(&stood, &models), door);
+        // Laid flat: no variant draws it, so the turn goes into `facing`.
+        let flat = door.with_turn(StateRotation::quarter_turn(Face::North));
+        assert_eq!(written_state(&flat, &models), flat.exported());
+        // A variant as it is stays as it is.
+        assert_eq!(written_state(&door, &models), door);
+        std::fs::remove_dir_all(dir).ok();
+
+        // A cube keeps its shape however it is turned: no `facing` is added.
+        let models = self::models();
+        let stone = state("stone", &[]);
+        let turned = stone.with_turn(StateRotation::quarter_turn(Face::East));
+        assert_eq!(written_state(&turned, &models), stone);
     }
 }
