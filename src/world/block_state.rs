@@ -190,17 +190,15 @@ impl BlockState {
     /// This fence joined to sit in `part` of its cell: -1, 0 or 1 per axis,
     /// 0 being the middle. A corner gives the two arms that go around it,
     /// and so does the middle of a vertical edge. The middle of a
-    /// horizontal edge gives the straight run at right angles to it, and
-    /// the middle of a face a lone post. `None` for a state that is not a
-    /// fence.
+    /// horizontal edge gives a post with one arm reaching towards that
+    /// edge, and the middle of a face a lone post. `None` for a state that
+    /// is not a fence.
     pub fn fence_in(&self, part: IVec3) -> Option<Self> {
         if !has_fence_structure(&self.properties) {
             return None;
         }
         let joined = match (sides_of(part), part.y) {
-            ([Some(side), None] | [None, Some(side)], level) if level != 0 => {
-                vec![side, side.opposite()]
-            }
+            ([Some(side), None] | [None, Some(side)], level) if level != 0 => vec![side],
             ([Some(first), Some(second)], _) => vec![first, second],
             _ => Vec::new(),
         };
@@ -431,8 +429,8 @@ mod tests {
     }
 
     #[test]
-    fn a_fence_on_a_horizontal_edge_runs_at_right_angles_to_it() {
-        for (x, z, joined) in [(0, -1, "ns"), (0, 1, "ns"), (-1, 0, "ew"), (1, 0, "ew")] {
+    fn a_fence_on_a_horizontal_edge_is_a_post_joined_towards_it() {
+        for (x, z, joined) in [(0, -1, "n"), (0, 1, "s"), (-1, 0, "w"), (1, 0, "e")] {
             for y in [-1, 1] {
                 assert_eq!(
                     fence("nesw").fence_in(IVec3::new(x, y, z)),

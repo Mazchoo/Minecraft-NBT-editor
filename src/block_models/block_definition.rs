@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use super::model_json::asset_stem;
 use crate::constants::{
-    DOWN_PROPERTY, FACING_PROPERTY, PROPERTY_VALUE_SETS, SHAPE_PROPERTY, STAIR_SHAPES,
-    STAIR_STRAIGHT, TRUE_VALUE,
+    DOWN_PROPERTY, FACING_PROPERTY, FENCE_RUNS, PROPERTY_VALUE_SETS, SHAPE_PROPERTY,
+    SIDE_PROPERTIES, STAIR_SHAPES, STAIR_STRAIGHT, TRUE_VALUE,
 };
+use crate::models::has_fence_structure::has_fence_structure;
 use crate::models::has_stairs_structure::has_stairs_structure;
 
 /// One `assets/{namespace}/blockstates/{block}.json`, reduced to what the
@@ -213,7 +214,8 @@ impl BlockDefinition {
     ///
     /// A multipart block lists every combination of the property values its
     /// conditions test. [`DOWN_PROPERTY`] varies slowest, `true` first, so the
-    /// states attached to the block below come first.
+    /// states attached to the block below come first. A fence lists its lone
+    /// post first and then the straight runs of [`FENCE_RUNS`].
     pub fn variants(&self, limit: usize) -> Vec<BTreeMap<String, String>> {
         match self {
             Self::Variants(variants) => {
@@ -253,6 +255,7 @@ impl BlockDefinition {
                         .take(limit)
                         .collect();
                 }
+                order_fence_joins(&mut combinations);
                 combinations
             }
         }
@@ -345,6 +348,28 @@ fn order_stair_shapes(variants: &mut Vec<BTreeMap<String, String>>) {
         .collect();
     keyed.sort_by_key(|(key, _)| *key);
     variants.extend(keyed.into_iter().map(|(_, variant)| variant));
+}
+
+/// Sorts the states of a fence so that the lone post comes first, then the
+/// straight runs of [`FENCE_RUNS`] in that order, then every other state in
+/// the order it already had. States of any other block are left as they are.
+fn order_fence_joins(variants: &mut [BTreeMap<String, String>]) {
+    if !variants.iter().all(has_fence_structure) {
+        return;
+    }
+    variants.sort_by_key(|variant| {
+        let joined: Vec<&str> = SIDE_PROPERTIES
+            .into_iter()
+            .filter(|side| variant.get(*side).is_some_and(|value| value == TRUE_VALUE))
+            .collect();
+        if joined.is_empty() {
+            return 0;
+        }
+        FENCE_RUNS
+            .iter()
+            .position(|run| joined.len() == run.len() && run.iter().all(|side| joined.contains(side)))
+            .map_or(FENCE_RUNS.len() + 1, |run| run + 1)
+    });
 }
 
 /// The values a multipart property can take, given the ones its conditions
@@ -624,6 +649,34 @@ mod tests {
         assert_eq!(fence().default_variant(&variants), 0);
         assert_eq!(wire().variants(100).len(), 9);
         assert_eq!(wire().variants(4).len(), 4);
+    }
+
+    #[test]
+    fn a_fence_lists_its_post_and_then_its_straight_runs() {
+        let fence = BlockDefinition::from_json(
+            br#"{"multipart": [
+                {"apply": {"model": "post"}},
+                {"when": {"north": "true"}, "apply": {"model": "side"}},
+                {"when": {"east": "true"}, "apply": {"model": "side", "y": 90}},
+                {"when": {"south": "true"}, "apply": {"model": "side", "y": 180}},
+                {"when": {"west": "true"}, "apply": {"model": "side", "y": 270}}
+            ]}"#,
+        )
+        .unwrap();
+        let joined = |sides: &str| {
+            props(&[
+                ("north", if sides.contains('n') { "true" } else { "false" }),
+                ("east", if sides.contains('e') { "true" } else { "false" }),
+                ("south", if sides.contains('s') { "true" } else { "false" }),
+                ("west", if sides.contains('w') { "true" } else { "false" }),
+            ])
+        };
+        let variants = fence.variants(100);
+        assert_eq!(variants.len(), 16);
+        assert_eq!(variants[..3], [joined(""), joined("ew"), joined("ns")]);
+        // The rest keep the order the combinations came in.
+        assert_eq!(variants[3], joined("w"));
+        assert_eq!(fence.default_variant(&variants), 0);
     }
 
     #[test]

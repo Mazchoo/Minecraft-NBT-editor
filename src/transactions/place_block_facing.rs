@@ -12,10 +12,8 @@ use crate::world::{BlockState, World};
 /// the clicked part of the cell ([`BlockState::stairs_in`]), and is placed
 /// unchanged when that part is the middle of the face. A fence is joined
 /// to sit in the clicked part the same way ([`BlockState::fence_in`]): a
-/// post in the middle of the face, a run across an edge, two arms around a
-/// corner. Any
-/// other block has
-/// `facing` set to the clicked face, so it points away from it. Undo is the
+/// post in the middle of the face, a post with one arm towards an edge, two
+/// arms around a corner. Any other block has `facing` set to the clicked face, so it points away from it. Undo is the
 /// same as for [`PlaceBlock`].
 pub struct PlaceBlockFacing {
     placement: PlaceBlock,

@@ -51,6 +51,11 @@ pub const FALSE_VALUE: &str = "false";
 /// Blockstate properties joining a fence to the block on that side.
 pub const SIDE_PROPERTIES: [&str; 4] = ["north", "east", "south", "west"];
 
+/// The straight runs of a fence, as the sides each joins, in the order its
+/// variants list them after the lone post: horizontal (east to west) and
+/// then vertical (north to south), as seen from above with north up.
+pub const FENCE_RUNS: [[&str; 2]; 2] = [["east", "west"], ["north", "south"]];
+
 /// Blockstate property joining a vine or fire to the block above, or raising
 /// a wall's post.
 pub const UP_PROPERTY: &str = "up";
