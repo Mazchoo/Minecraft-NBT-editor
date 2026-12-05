@@ -120,6 +120,46 @@ pub fn drawn_faces(block: &Block, textured: bool) -> Vec<DrawnFace> {
     faces
 }
 
+/// The space `block` fills, as cells one sixteenth of a block across: for
+/// each of its elements, every cell the box around the element reaches
+/// into. An element turned within its model, such as a lever's handle,
+/// counts as the box around it. Two blocks that fill the same space give
+/// the same set however their models cut it into elements and whatever
+/// textures they draw on it: a stair turned onto its back and the
+/// upside-down stair, which are the same solid built from different boxes.
+pub fn drawn_shape(block: &Block) -> std::collections::BTreeSet<[i16; 3]> {
+    let mut cells = std::collections::BTreeSet::new();
+    for part in block.parts() {
+        for element in part.elements() {
+            let (from, to) = (element.from(), element.to());
+            let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+            for corner in 0..8 {
+                let pick = |axis: usize| {
+                    if corner >> axis & 1 == 0 { from[axis] } else { to[axis] }
+                };
+                let mut p = Vec3::new(pick(0), pick(1), pick(2));
+                if let Some(rotation) = element.rotation() {
+                    p = rotation.apply(p);
+                }
+                p = part.rotation().apply(p);
+                min = min.min(p);
+                max = max.max(p);
+            }
+            let first = min.floor().as_ivec3();
+            // A flat element still fills one layer of cells.
+            let end = max.ceil().as_ivec3().max(first + IVec3::ONE);
+            for x in first.x..end.x {
+                for y in first.y..end.y {
+                    for z in first.z..end.z {
+                        cells.insert([x as i16, y as i16, z as i16]);
+                    }
+                }
+            }
+        }
+    }
+    cells
+}
+
 fn emit_basic(
     mesh: &mut BlockMesh,
     block: &Block,

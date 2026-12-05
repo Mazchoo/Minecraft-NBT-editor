@@ -4,6 +4,15 @@
 //! only what the world holds: `size`, the palette and `blocks`. Every other
 //! tag, the order of the tags and the order of the blocks are the file's, so
 //! a world that was not edited is written back byte for byte.
+//!
+//! The editor can turn a block in ways Minecraft has no blockstate for.
+//! Such a block is written twice:
+//!
+//! - in the palette, as the closest blockstate Minecraft does have, so the
+//!   file still loads in Minecraft;
+//! - in the `nbt_editor_states` tag, exactly as the editor holds it.
+//!   Minecraft ignores this tag. The editor reads it on import and restores
+//!   the block's exact turn.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -14,18 +23,20 @@ use flate2::{Compression, GzBuilder};
 use glam::IVec3;
 
 use crate::constants::{
-    BLOCK_ENTITY_TAG, BLOCK_POS_TAG, BLOCK_STATE_TAG, ENTITY_BLOCK_POS_TAG, ENTITY_POS_TAG,
-    EXPORT_DATA_VERSION, PALETTE_NAME_TAG, PALETTE_PROPERTIES_TAG, STRUCTURE_BLOCKS_TAG,
-    STRUCTURE_DATA_VERSION_TAG, STRUCTURE_ENTITIES_TAG, STRUCTURE_PALETTE_TAG,
+    BLOCK_ENTITY_TAG, BLOCK_POS_TAG, BLOCK_STATE_TAG, EDITOR_STATE_INDEX_TAG,
+    ENTITY_BLOCK_POS_TAG, ENTITY_POS_TAG, EXPORT_DATA_VERSION, PALETTE_NAME_TAG,
+    PALETTE_PROPERTIES_TAG, STRUCTURE_BLOCKS_TAG, STRUCTURE_DATA_VERSION_TAG,
+    STRUCTURE_EDITOR_STATES_TAG, STRUCTURE_ENTITIES_TAG, STRUCTURE_PALETTE_TAG,
     STRUCTURE_PALETTES_TAG, STRUCTURE_SIZE_TAG,
 };
 use crate::import::nbt::{
-    StructureError, block_entries, has_several_palettes, is_air, palette_entries, read_block,
+    StructureError, block_entries, block_state, has_several_palettes, is_air, palette_entries,
+    read_block,
 };
 use crate::block_models::ModelLibrary;
 use crate::models::Block;
 use crate::nbt::{Compound, Document, List, Tag};
-use crate::rendering::drawn_faces;
+use crate::rendering::{drawn_faces, drawn_shape};
 use crate::world::{BlockState, World};
 
 /// Writes `world` to `path` as a gzipped structure file. `source` is the
@@ -68,12 +79,14 @@ pub fn to_document(world: &World, source: Option<&Document>) -> Result<Document,
 ///
 /// A state that is one of the block's own and has no free turn is written
 /// as it is. Otherwise, of the block's states, the one drawn the same is
-/// written: with the same textures if there is one, or else with the same
-/// shape, and of several the one that changes the fewest properties. A
-/// trapdoor turned to stand against a wall is written `open=true`, a log
-/// laid down with its `axis`. When no state of the block is drawn like it,
-/// the free turn is written into `facing` or `axis`
-/// ([`BlockState::exported`]).
+/// written: with the same textures in the same places if there is one, or
+/// else the same faces whichever way up their textures are, or else filling
+/// the same space ([`drawn_shape`]), and of several the one that changes the
+/// fewest properties. A trapdoor turned to stand against a wall is written
+/// `open=true`, a log laid down with its `axis`, a stair turned onto its
+/// back as the upside-down stair it then is. When no state of the block
+/// fills the space it does, the free turn is written into `facing` or
+/// `axis` ([`BlockState::exported`]).
 pub fn written_state(state: &BlockState, models: &ModelLibrary) -> BlockState {
     let base = state.with_turn(crate::models::StateRotation::IDENTITY);
     let variants = models.states(&state.name);
@@ -117,6 +130,12 @@ pub fn written_state(state: &BlockState, models: &ModelLibrary) -> BlockState {
             candidates
                 .iter()
                 .find(|candidate| drawn_faces(&drawn(candidate), textured) == wanted)
+        })
+        .or_else(|| {
+            let wanted = drawn_shape(&target);
+            candidates
+                .iter()
+                .find(|candidate| !wanted.is_empty() && drawn_shape(&drawn(candidate)) == wanted)
         })
         .cloned()
         .unwrap_or_else(|| state.exported())
@@ -207,6 +226,32 @@ fn to_document_as(
                 .ok_or(StructureError::InvalidTag(STRUCTURE_PALETTE_TAG))?
                 .push(entry);
         }
+    }
+
+    // The state of every written palette entry that is not the state the
+    // world holds for it, so that an import gets the world's back.
+    let mut editor_states = List::new();
+    for (index, entry) in palette_entries(root)?.iter().enumerate() {
+        let state = match index.checked_sub(source_palette_len) {
+            None => palette.get(index),
+            Some(position) => added
+                .iter()
+                .nth(position)
+                .map(|&index| &palette[index as usize]),
+        };
+        if let Some(state) = state
+            && block_state(entry)? != *state
+        {
+            let mut entry = palette_tag(state);
+            let fields = entry.as_compound_mut().expect("palette_tag makes one");
+            fields.set(EDITOR_STATE_INDEX_TAG, Tag::Int(index as i32));
+            editor_states.push(entry);
+        }
+    }
+    if editor_states.items().is_empty() {
+        root.remove(STRUCTURE_EDITOR_STATES_TAG);
+    } else {
+        root.set(STRUCTURE_EDITOR_STATES_TAG, Tag::List(editor_states));
     }
 
     // Never smaller than the file's size, so its empty margins are kept.
@@ -343,6 +388,77 @@ mod tests {
         let imported = from_bytes(&file).unwrap();
         let exported = to_bytes(&imported.world, Some(&imported.document)).unwrap();
         assert!(gunzip(&exported) == gunzip(&file));
+    }
+
+    /// A stair stood on its side, which no blockstate of a stair says.
+    fn stair_on_its_side() -> BlockState {
+        let mut stair = state("mossy_stone_brick_stairs");
+        for (name, value) in [("facing", "west"), ("half", "bottom"), ("shape", "straight")] {
+            stair.properties.insert(name.into(), value.into());
+        }
+        stair.with_turn(crate::models::StateRotation::quarter_turn(
+            crate::models::Face::North,
+        ))
+    }
+
+    #[test]
+    fn a_state_minecraft_does_not_have_comes_back_as_it_was() {
+        let stair = stair_on_its_side();
+        let mut world = World::new();
+        world.place(IVec3::ZERO, &state("stone"));
+        world.place(IVec3::X, &stair);
+        let file = to_bytes(&world, None).unwrap();
+
+        // The palette holds a state without the editor's own property.
+        let written = export(&world, None);
+        let fastnbt::Value::Compound(root) = &written else {
+            panic!("not a compound");
+        };
+        assert!(!format!("{:?}", root["palette"]).contains("editor_turn"));
+
+        let imported = from_bytes(&file).unwrap();
+        assert_eq!(imported.world.get(IVec3::X), Some(&stair));
+        assert_eq!(imported.world.get(IVec3::ZERO), Some(&state("stone")));
+        // Exported again unchanged, the file is the same.
+        let again = to_bytes(&imported.world, Some(&imported.document)).unwrap();
+        assert_eq!(again, file);
+
+        // Once no block is in that state the editor's tag is gone too.
+        let Imported {
+            mut world,
+            document,
+        } = imported;
+        world.remove(IVec3::X);
+        let fastnbt::Value::Compound(root) = export(&world, Some(&document)) else {
+            panic!("not a compound");
+        };
+        assert!(root.contains_key("nbt_editor_states"));
+        let mut fresh = World::new();
+        fresh.place(IVec3::ZERO, &state("stone"));
+        let fastnbt::Value::Compound(root) = export(&fresh, None) else {
+            panic!("not a compound");
+        };
+        assert!(!root.contains_key("nbt_editor_states"));
+    }
+
+    #[test]
+    fn a_state_turned_after_import_comes_back_as_it_was() {
+        let Imported {
+            mut world,
+            document,
+        } = import(nbt!({
+            "size": [1, 1, 1],
+            "palette": [{ "Name": "minecraft:stone" }],
+            "blocks": [{ "pos": [0, 0, 0], "state": 0 }],
+        }));
+        let stair = stair_on_its_side();
+        world.place(IVec3::Y, &state("dirt"));
+        world.remove(IVec3::Y);
+        world.place(IVec3::Y, &stair);
+        let file = to_bytes(&world, Some(&document)).unwrap();
+        let imported = from_bytes(&file).unwrap();
+        assert_eq!(imported.world.get(IVec3::Y), Some(&stair));
+        assert_eq!(imported.world.blocks().count(), 2);
     }
 
     #[test]

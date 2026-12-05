@@ -67,6 +67,14 @@ impl Selection {
         self.refresh_frames();
     }
 
+    /// Deselects every block and stops positioning a paste. The copy is
+    /// kept.
+    pub fn clear(&mut self) {
+        self.cells.clear();
+        self.refresh_frames();
+        self.pasting = false;
+    }
+
     /// Drops selected cells that no longer hold a block.
     pub fn prune(&mut self, world: &World) {
         let before = self.cells.len();

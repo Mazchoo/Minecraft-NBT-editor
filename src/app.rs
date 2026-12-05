@@ -330,6 +330,7 @@ impl App {
                         self.world = imported.world;
                         self.source = Some(imported.document);
                         self.history.clear();
+                        self.viewport.clear_selection();
                         self.viewport.frame_world(&self.world);
                     }
                     Err(err) => log::error!("failed to import {}: {err}", path.display()),
@@ -391,13 +392,17 @@ impl App {
     }
 
     /// Empties the world. The imported file and the undo history belong to
-    /// the old world and are dropped, so the next export starts from an empty
-    /// structure. The camera stays where it is.
+    /// the old world and are dropped, and so is the selection, so the next
+    /// export starts from an empty structure. The camera stays where it is.
     fn clear_design(&mut self) {
         log::info!("cleared {} blocks", self.world.blocks().count());
         self.world = World::new();
+        // A new world reports no changes, so without this the old blocks
+        // would stay drawn.
+        self.world.mark_dirty();
         self.source = None;
         self.history.clear();
+        self.viewport.clear_selection();
     }
 
     /// Writes the world to `path` as a structure file.

@@ -10,8 +10,9 @@ use flate2::read::GzDecoder;
 use glam::IVec3;
 
 use crate::constants::{
-    BLOCK_POS_TAG, BLOCK_STATE_TAG, GZIP_MAGIC, PALETTE_NAME_TAG, PALETTE_PROPERTIES_TAG,
-    STRUCTURE_BLOCKS_TAG, STRUCTURE_PALETTE_TAG, STRUCTURE_PALETTES_TAG,
+    BLOCK_POS_TAG, BLOCK_STATE_TAG, EDITOR_STATE_INDEX_TAG, GZIP_MAGIC, PALETTE_NAME_TAG,
+    PALETTE_PROPERTIES_TAG, STRUCTURE_BLOCKS_TAG, STRUCTURE_EDITOR_STATES_TAG,
+    STRUCTURE_PALETTE_TAG, STRUCTURE_PALETTES_TAG,
 };
 use crate::custom_block_keys::CustomBlockKey;
 use crate::nbt::{Compound, Document, List, NbtError, Tag};
@@ -93,10 +94,28 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Imported, StructureError> {
         Document::from_bytes(bytes)?
     };
 
-    let palette: Vec<BlockState> = palette_entries(&document.root)?
+    let mut palette: Vec<BlockState> = palette_entries(&document.root)?
         .iter()
         .map(block_state)
         .collect::<Result<_, _>>()?;
+    // A state the editor could not write into the palette as it is takes
+    // the place of the one written there. One for another block is from a
+    // palette that was changed since and is left out.
+    for entry in list(&document.root, STRUCTURE_EDITOR_STATES_TAG)? {
+        let index = entry
+            .as_compound()
+            .and_then(|entry| entry.get(EDITOR_STATE_INDEX_TAG))
+            .and_then(Tag::as_int)
+            .ok_or(StructureError::InvalidTag(STRUCTURE_EDITOR_STATES_TAG))?;
+        let state = block_state(entry)?;
+        if let Some(written) = usize::try_from(index)
+            .ok()
+            .and_then(|index| palette.get_mut(index))
+            && written.name == state.name
+        {
+            *written = state;
+        }
+    }
 
     let mut blocks = Vec::new();
     for (index, entry) in block_entries(&document.root)?.iter().enumerate() {
@@ -184,7 +203,8 @@ fn list<'a>(root: &'a Compound, name: &'static str) -> Result<&'a [Tag], Structu
     }
 }
 
-fn block_state(entry: &Tag) -> Result<BlockState, StructureError> {
+/// The block state a palette entry holds.
+pub(crate) fn block_state(entry: &Tag) -> Result<BlockState, StructureError> {
     let entry = entry
         .as_compound()
         .ok_or(StructureError::InvalidTag(STRUCTURE_PALETTE_TAG))?;

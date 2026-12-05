@@ -88,6 +88,13 @@ impl Viewport {
         }
     }
 
+    /// Deselects every block, for when the world has been replaced. The
+    /// copy taken with Ctrl+C is kept, so it can be pasted into the new
+    /// world; a paste being positioned is dropped.
+    pub fn clear_selection(&mut self) {
+        self.selection.clear();
+    }
+
     /// Returns the camera to the view it starts with.
     pub fn reset_view(&mut self) {
         self.camera = Camera::default();
@@ -1104,6 +1111,117 @@ mod tests {
                 "{id}"
             );
         }
+    }
+
+    /// A library holding a stair as in vanilla: a slab with a step on its
+    /// east half, with a variant for each sideways `facing` and each `half`.
+    /// The directory is returned to be removed once the stair has been drawn.
+    fn stair_models() -> (ModelLibrary, std::path::PathBuf) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "minecraft-nbt-editor-viewport-stair-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let faces = r##""faces": {
+            "down": {"texture": "#bottom"}, "up": {"texture": "#top"},
+            "north": {"texture": "#side"}, "south": {"texture": "#side"},
+            "west": {"texture": "#side"}, "east": {"texture": "#side"}
+        }"##;
+        std::fs::write(
+            dir.join("stairs.json"),
+            format!(
+                r#"{{"elements": [
+                    {{"from": [0, 0, 0], "to": [16, 8, 16], {faces}}},
+                    {{"from": [8, 8, 0], "to": [16, 16, 16], {faces}}}
+                ]}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(crate::constants::MODELS_MANIFEST_FILE),
+            r#"{"stairs": {"file_name": "stairs.json", "parent": null,
+                "textures": {"bottom": "bottom", "top": "top", "side": "side"},
+                "elements_from": "stairs"}}"#,
+        )
+        .unwrap();
+        let mut variants = Vec::new();
+        for (half, x) in [("bottom", 0), ("top", 180)] {
+            for (facing, y) in [("east", 0), ("south", 90), ("west", 180), ("north", 270)] {
+                variants.push(format!(
+                    r#"{{"properties": {{"facing": "{facing}", "half": "{half}",
+                        "shape": "straight"}},
+                        "apply": {{"model": "stairs", "x": {x}, "y": {y}}}}}"#
+                ));
+            }
+        }
+        std::fs::write(
+            dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
+            format!(r#"{{"stairs": {{"variants": [{}]}}}}"#, variants.join(",")),
+        )
+        .unwrap();
+        (ModelLibrary::from_cache_dir(&dir), dir)
+    }
+
+    #[test]
+    fn a_turned_block_is_exported_as_the_state_that_fills_the_same_space() {
+        use crate::export::nbt::written_state;
+        use crate::rendering::drawn_shape;
+        let (models, dir) = stair_models();
+        let stair = |facing, half| {
+            state(
+                "stairs",
+                &[("facing", facing), ("half", half), ("shape", "straight")],
+            )
+        };
+        // Turned onto its back, a stair is an upside-down stair, though its
+        // slab and step are not the boxes that variant is built from.
+        let on_its_back =
+            stair("east", "bottom").with_turn(StateRotation::quarter_turn(Face::North));
+        let written = written_state(&on_its_back, &models);
+        assert_eq!(written.properties.get("half").map(String::as_str), Some("top"));
+
+        // Whichever way a stair is turned, when one of the stair's own
+        // states fills the space it does, it is written as such a state. A
+        // stair rolled onto its side fills a space none of them does.
+        let turns: Vec<StateRotation> = Face::ALL
+            .into_iter()
+            .flat_map(|about| {
+                let quarter = StateRotation::quarter_turn(about);
+                [
+                    quarter,
+                    quarter.then(quarter),
+                    quarter.then(quarter).then(quarter),
+                ]
+            })
+            .collect();
+        let variants = models.states("minecraft:stairs");
+        let shape_of = |state: &BlockState| drawn_shape(&drawn(state, &models));
+        let mut matched = 0;
+        for half in ["bottom", "top"] {
+            for facing in ["east", "south", "west", "north"] {
+                for turn in &turns {
+                    let turned = stair(facing, half).with_turn(*turn);
+                    let written = written_state(&turned, &models);
+                    assert!(written.turn().is_identity(), "{turned:?}");
+                    let has_state = variants.iter().any(|variant| {
+                        shape_of(&BlockState::new("stairs", variant.clone()))
+                            == shape_of(&turned)
+                    });
+                    if has_state {
+                        matched += 1;
+                        assert!(variants.contains(&written.properties), "{turned:?}");
+                        assert!(shape_of(&written) == shape_of(&turned), "{turned:?}");
+                    }
+                }
+            }
+        }
+        // Of the 18 turns of each stair, the 4 quarter turns about the way
+        // it faces roll it onto its side. The rest leave it a stair.
+        assert_eq!(matched, 8 * 14);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
