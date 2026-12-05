@@ -356,9 +356,11 @@ buffers of its own; every cell emits the faces its six neighbours leave uncovere
 
 ### 6.1. Placement
 
-The cursor ray hits the nearest block face, or the ground plane (`y = 0`), treated as the `Up` face
-of the cell below. Blocks take priority from either side of the ground: the ground is hit only when
-the ray reaches no block. The hit face is highlighted: `Config::HIGHLIGHT_COLOR` with the Place
+The cursor ray hits the nearest block face, or the ground plane (`y = 0`), treated as a face of the
+cell on its far side: the `Up` face of the cell below when seen from above, the `Down` face of the
+cell above when seen from below. So everything placed on the ground goes in the cells against it on
+the viewer's side: `y` 0 to 1 on top of the grid, -1 to 0 underneath. Blocks take priority from
+either side of the ground: the ground is hit only when the ray reaches no block. The hit face is highlighted: `Config::HIGHLIGHT_COLOR` with the Place
 tool, `Config::HIGHLIGHT_FACING_COLOR` with the Extend tool, `Config::HIGHLIGHT_ROTATE_COLOR` with
 the Rotate tool, `Config::HIGHLIGHT_VARIANT_COLOR` with the Variant tool,
 `Config::HIGHLIGHT_PUSH_COLOR` with the Push tool, `Config::HIGHLIGHT_FLIP_COLOR` with the Flip
@@ -371,8 +373,7 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
     has keyboard focus.
 *   **Click** with Place or Extend places the selected block in the empty cell outside the
     highlighted face: in its current variant (6.5), or with the Extend tool, with `facing` also
-    set to the hit face. With Place, a full block clicked onto the ground goes in the cell below
-    the ground (`y = -1`) instead; any other block goes on top of it.
+    set to the hit face.
 *   **Click** with Extend and a stair selected (a state with `facing`, `half` and a stair `shape`)
     shapes the stair by where on the face the click lands. The new cell is cut into 3 × 3 × 3
     parts; the click picks one of the 9 against the hit face:
@@ -404,10 +405,8 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
     rectangle lies in that face's plane; its opposite corner follows the cursor across the plane,
     over blocks and empty space alike, and the highlight covers the whole rectangle, at most
     `Config::MAX_SQUARE_SIDE` blocks a side. A second click fills it with the selected block as
-    one `PlaceSquare`: in the cells outside the face, or, for a full block started on the ground,
-    in the cells below the ground, as with Place. Any block started on the ground while the camera
-    is beneath it also goes in the cells below the ground. Occupied cells are kept. Escape, a right click
-    or changing tool drops the rectangle instead.
+    one `PlaceSquare`, in the cells outside the face, as with Place. Occupied cells are kept.
+    Escape, a right click or changing tool drops the rectangle instead.
 *   **Click** with Oval works as with Square, but the second click fills the oval inscribed in
     the rectangle, as one `PlaceOval`, and the highlight covers that oval. A cell is in the oval
     when its centre is inside it or on its edge, so a square rectangle gives a circle and one
@@ -425,7 +424,7 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
 *   **Right click** removes the highlighted block.
 *   **Right click** with Square, while no rectangle is being set out, sets the first corner of a
     rectangle of blocks to remove instead. The rectangle lies in the layer of the clicked block
-    (on the ground, the cells below it); its opposite corner follows the cursor as when placing,
+    (on the ground, the cells against it on the viewer's side); its opposite corner follows the cursor as when placing,
     and the highlight covers it in `Config::HIGHLIGHT_DELETE_COLOR`. A second right click removes
     every block in it as one `RemoveSquare`. Escape, a left click or changing tool drops the
     rectangle instead.

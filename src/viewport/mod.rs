@@ -163,17 +163,13 @@ impl Viewport {
         };
         let square_corner = self.square_anchor.and_then(|(_, anchor)| corner_of(anchor));
         let delete_corner = self.delete_anchor.and_then(|(_, anchor)| corner_of(anchor));
-        // As with Place, full blocks started on the ground sink into the
-        // cells below it, and so does any block when the ground is seen from
-        // underneath; anything else goes in the cells outside the face.
-        let lift = |anchor: FaceHit, state: &BlockState| {
-            let on_ground = !world.is_occupied(anchor.cell);
-            let from_below = self.camera.eye().y < 0.0;
-            if on_ground && (from_below || is_full_block(state, models)) {
-                IVec3::ZERO
-            } else {
-                anchor.face.offset()
-            }
+        // Blocks to remove are in the layer of the clicked block. The ground
+        // has none in its own virtual cells, so there it is the layer
+        // outside the face: the cells against the ground on the viewer's
+        // side, where blocks placed on it go.
+        let delete_lift = match self.delete_anchor {
+            Some((_, anchor)) if !world.is_occupied(anchor.cell) => anchor.face.offset(),
+            _ => IVec3::ZERO,
         };
         // Once a cuboid has its base, its height follows the cursor along
         // the line square to the base through its second corner `base`, to
@@ -192,23 +188,27 @@ impl Viewport {
             let layer = layer.clamp(first - reach, first + reach);
             Some(base + anchor.face.offset() * layer)
         };
-        // The opposite corner cells of the cuboid being filled.
+        // The opposite corner cells of the cuboid being filled, whose base
+        // is in the cells outside the face: layer 1.
         let cuboid = self
             .square_anchor
             .zip(self.cube_base)
-            .zip(selected_state)
-            .and_then(|(((_, anchor), base), state)| {
-                let lift = lift(anchor, state);
-                // The base's own layer: 0 sunk into the ground, else 1.
-                let first = lift.dot(anchor.face.offset());
-                Some((anchor.cell + lift, far_corner(anchor, base, first)?))
+            .and_then(|((_, anchor), base)| {
+                Some((
+                    anchor.cell + anchor.face.offset(),
+                    far_corner(anchor, base, 1)?,
+                ))
             });
         // The opposite corner cells of the cuboid of blocks being removed,
         // whose base is in the layer of the clicked block.
-        let delete_cuboid = self
-            .delete_anchor
-            .zip(self.delete_base)
-            .and_then(|((_, anchor), base)| Some((anchor.cell, far_corner(anchor, base, 0)?)));
+        let delete_cuboid =
+            self.delete_anchor
+                .zip(self.delete_base)
+                .and_then(|((_, anchor), base)| {
+                    // The base's own layer: 0 for a block's, 1 on the ground.
+                    let first = delete_lift.dot(anchor.face.offset());
+                    Some((anchor.cell + delete_lift, far_corner(anchor, base, first)?))
+                });
         if tool.fills_area()
             && response.clicked()
             && !delete_cancelled
@@ -234,7 +234,7 @@ impl Viewport {
                     }
                 }
                 (Some((_, anchor)), Some(corner)) => {
-                    let lift = lift(anchor, state);
+                    let lift = anchor.face.offset();
                     let (from, to) = (anchor.cell + lift, corner + lift);
                     if tool == Tool::Oval {
                         history.execute(world, PlaceOval::new(from, to, state.clone()));
@@ -286,15 +286,7 @@ impl Viewport {
                     }
                 }
                 (Tool::Place, Some(state)) => {
-                    // A full block clicked onto the ground sinks into the
-                    // virtual cell below it, level with the ground.
-                    let on_ground = !world.is_occupied(hit.cell);
-                    let cell = if on_ground && is_full_block(&state, models) {
-                        hit.cell
-                    } else {
-                        hit.placement_cell()
-                    };
-                    history.execute(world, PlaceBlock::new(cell, state));
+                    history.execute(world, PlaceBlock::new(hit.placement_cell(), state));
                 }
                 (Tool::Extend, Some(state)) => {
                     let cell = hit.placement_cell();
@@ -340,10 +332,11 @@ impl Viewport {
                         }
                     }
                     (Some((_, anchor)), Some(corner)) => {
+                        let (from, to) = (anchor.cell + delete_lift, corner + delete_lift);
                         if tool == Tool::Oval {
-                            history.execute(world, RemoveOval::new(anchor.cell, corner));
+                            history.execute(world, RemoveOval::new(from, to));
                         } else {
-                            history.execute(world, RemoveSquare::new(anchor.cell, corner));
+                            history.execute(world, RemoveSquare::new(from, to));
                         }
                         self.delete_anchor = None;
                         hit = None;
@@ -356,8 +349,8 @@ impl Viewport {
                 && history.execute(world, RemoveBlock::new(target.cell))
             {
                 // Right click deletes the highlighted block. A ground hit
-                // targets the virtual cell at `y = -1`, which is never
-                // occupied, so it is a no-op.
+                // targets a virtual cell, which is not occupied, so it is a
+                // no-op.
                 hit = None;
                 ui.ctx().request_repaint();
             }
@@ -472,11 +465,6 @@ fn set_out_shape(
         (None, Some(base)) => (anchor, base, area_shape(tool)),
         (None, None) => (anchor, corner.unwrap_or(anchor.cell), area_shape(tool)),
     }
-}
-
-/// Whether `state` fills its whole cell.
-fn is_full_block(state: &BlockState, models: &ModelLibrary) -> bool {
-    drawn(state, models).is_full_block()
 }
 
 /// The block `state` is drawn as.

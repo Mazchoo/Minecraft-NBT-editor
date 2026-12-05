@@ -9,7 +9,10 @@ const DIR_EPS: f32 = 1e-8;
 const T_EPS: f32 = 1e-5;
 
 /// A face the cursor ray hit: an occupied cell, or the ground plane treated as
-/// the `Up` face of the virtual cell at `y = -1`.
+/// a face of the virtual cell on its far side: seen from above, the `Up` face
+/// of the cell at `y = -1`; seen from below, the `Down` face of the cell at
+/// `y = 0`. Either way the placement cell is the one against the ground on
+/// the viewer's side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FaceHit {
     pub cell: IVec3,
@@ -116,17 +119,20 @@ fn ground_hit(origin: Vec3, dir: Vec3, occupied: impl Fn(IVec3) -> bool) -> Opti
         return None;
     }
     let hit = origin + dir * t;
-    let cell = IVec3::new(floor_i(hit.x), 0, floor_i(hit.z));
-    if occupied(cell) {
+    // A falling ray sees the ground from above, a rising one from below.
+    let (y, face) = if dir.y < 0.0 {
+        (-1, Face::Up)
+    } else {
+        (0, Face::Down)
+    };
+    let hit = FaceHit {
+        cell: IVec3::new(floor_i(hit.x), y, floor_i(hit.z)),
+        face,
+    };
+    if occupied(hit.placement_cell()) {
         return None;
     }
-    Some((
-        t,
-        FaceHit {
-            cell: IVec3::new(cell.x, -1, cell.z),
-            face: Face::Up,
-        },
-    ))
+    Some((t, hit))
 }
 
 fn voxel_hit(origin: Vec3, dir: Vec3, occupied: impl Fn(IVec3) -> bool) -> Option<(f32, FaceHit)> {
@@ -323,8 +329,10 @@ mod tests {
     #[test]
     fn from_below_ground_without_a_block_the_ground_is_hit() {
         let hit = pick(Vec3::new(0.5, -5.0, 0.5), Vec3::Y, none).unwrap();
-        assert_eq!(hit.cell, IVec3::new(0, -1, 0));
-        assert_eq!(hit.face, Face::Up);
+        assert_eq!(hit.cell, IVec3::ZERO);
+        assert_eq!(hit.face, Face::Down);
+        assert_eq!(hit.placement_cell(), IVec3::new(0, -1, 0));
+        assert_eq!(hit.face_centre().y, 0.0);
     }
 
     #[test]
