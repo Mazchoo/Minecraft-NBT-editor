@@ -43,8 +43,8 @@ pub struct ModelLibrary {
     geometry: RefCell<HashMap<String, Arc<Vec<ModelElement>>>>,
 }
 
-/// Geometry of model files read off the UI thread by
-/// [`ModelLibrary::read_geometry_files`].
+/// Geometry of model files parsed off the UI thread by
+/// [`ModelLibrary::parse_geometry`].
 pub struct ModelFiles(Vec<(String, Arc<Vec<ModelElement>>)>);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -174,8 +174,8 @@ impl ModelLibrary {
         self.definitions_mtime = file_mtime(&self.definitions_path);
     }
 
-    /// Every model file that holds geometry, by model stem: what
-    /// [`Self::read_geometry_files`] is given to read ahead of use.
+    /// Every model file that holds geometry, by model stem: the files read
+    /// ahead of use and handed to [`Self::parse_geometry`].
     pub fn geometry_files(&self) -> Vec<(String, PathBuf)> {
         let stems: HashSet<&str> = self
             .models
@@ -191,27 +191,34 @@ impl ModelLibrary {
             .collect()
     }
 
-    /// Reads and parses `files` (from [`Self::geometry_files`]). Meant for a
-    /// worker thread. A file that cannot be read is left out, and is read
-    /// again, and reported, when a block first needs it.
-    pub fn read_geometry_files(files: &[(String, PathBuf)]) -> ModelFiles {
+    /// Parses the bytes of model files (those of [`Self::geometry_files`]),
+    /// by model stem. Meant for a worker thread. A file that cannot be
+    /// parsed is left out, and is read again, and reported, when a block
+    /// first needs it.
+    pub fn parse_geometry(files: &[(String, Vec<u8>)]) -> ModelFiles {
         ModelFiles(
             files
                 .iter()
-                .filter_map(|(stem, path)| {
-                    Some((stem.clone(), Arc::new(read_elements(path).ok()?)))
+                .filter_map(|(stem, bytes)| {
+                    let file: ModelFile = serde_json::from_slice(bytes).ok()?;
+                    Some((stem.clone(), Arc::new(file.elements)))
                 })
                 .collect(),
         )
     }
 
-    /// Keeps geometry read by [`Self::read_geometry_files`]. Must not be
+    /// Keeps geometry parsed by [`Self::parse_geometry`]. Must not be
     /// given files listed before the models were last replaced.
     pub fn apply_preloaded(&mut self, files: ModelFiles) {
         let mut geometry = self.geometry.borrow_mut();
         for (stem, elements) in files.0 {
             geometry.entry(stem).or_insert(elements);
         }
+    }
+
+    /// The manifest files [`Self::reload_if_changed`] reads.
+    pub fn manifest_paths(&self) -> Vec<PathBuf> {
+        vec![self.manifest_path.clone(), self.definitions_path.clone()]
     }
 
     /// Reloads the dictionaries when `_models.cache.json` or
@@ -950,7 +957,11 @@ mod tests {
         let files = library.geometry_files();
         // `cube` is the only model with geometry of its own.
         assert_eq!(files, [("cube".to_owned(), dir.join("cube.json"))]);
-        library.apply_preloaded(ModelLibrary::read_geometry_files(&files));
+        let read: Vec<(String, Vec<u8>)> = files
+            .iter()
+            .map(|(stem, path)| (stem.clone(), fs::read(path).unwrap()))
+            .collect();
+        library.apply_preloaded(ModelLibrary::parse_geometry(&read));
         fs::remove_dir_all(dir).ok();
 
         let resolved = library.resolve("minecraft:stone", &BTreeMap::new());

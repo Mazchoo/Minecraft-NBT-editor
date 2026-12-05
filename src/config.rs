@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use crate::constants;
 
@@ -138,6 +139,23 @@ impl Config {
     /// hand-overs to the editor, so the first ones are usable early.
     pub const PRELOAD_BATCH_FILES: usize = 64;
 
+    /// How often the background watcher checks whether the cache manifests
+    /// changed on disk.
+    pub const MANIFEST_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+    /// Checks the watcher asks for after it sees a manifest change, in case
+    /// the file was still being written at the first.
+    pub const MANIFEST_SETTLE_CHECKS: u32 = 2;
+
+    /// Whether the log is written to `./editor.log` instead of the console.
+    /// A release build has no console, so this is the only way to see its
+    /// log, slow frames included.
+    pub const LOG_TO_FILE: bool = true;
+
+    /// A frame that takes longer than this, or that arrives this long after
+    /// it was asked for, is reported in the log with where the time went.
+    pub const SLOW_FRAME: Duration = Duration::from_millis(50);
+
     /// Most variants of one block the picker cycles through with Tab.
     pub const MAX_BLOCK_VARIANTS: usize = 1024;
 
@@ -171,6 +189,17 @@ impl Config {
     /// Manifest mapping model keys to cached files.
     pub fn models_manifest_path() -> PathBuf {
         Path::new(".").join(constants::MODELS_MANIFEST_FILE)
+    }
+
+    /// One-file copy of the model cache directory, read at startup in place
+    /// of its many small files.
+    pub fn models_bundle_path() -> PathBuf {
+        Path::new(".").join(constants::MODELS_BUNDLE_FILE)
+    }
+
+    /// One-file copy of the texture cache directory.
+    pub fn textures_bundle_path() -> PathBuf {
+        Path::new(".").join(constants::TEXTURES_BUNDLE_FILE)
     }
 
     /// Manifest mapping block names to their blockstate definitions.

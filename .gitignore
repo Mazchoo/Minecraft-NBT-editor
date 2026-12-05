@@ -29,3 +29,6 @@ _textures.cache.json
 /model_cache
 _models.cache.json
 _blockstates.cache.json
+*.cache.bundle
+editor.log
+*.cache.bundle.tmp

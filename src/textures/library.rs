@@ -69,8 +69,8 @@ impl TextureLibrary {
         self.decoded.borrow_mut().clear();
     }
 
-    /// The cached file of every texture, by key: what [`Self::decode_files`]
-    /// is given to read ahead of use.
+    /// The cached file of every texture, by key: the files read ahead of
+    /// use and handed to [`Self::decode`].
     pub fn files(&self) -> Vec<(String, PathBuf)> {
         self.textures
             .iter()
@@ -78,20 +78,20 @@ impl TextureLibrary {
             .collect()
     }
 
-    /// Reads and decodes `files` (from [`Self::files`]). Meant for a worker
-    /// thread. A file that cannot be read is left out, and is read again,
-    /// and reported, when it is first drawn.
-    pub fn decode_files(files: &[(String, PathBuf)]) -> Vec<(String, Arc<RgbaImage>)> {
+    /// Decodes the bytes of texture files (those of [`Self::files`]), by
+    /// key. Meant for a worker thread. A file that cannot be decoded is left
+    /// out, and is read again, and reported, when it is first drawn.
+    pub fn decode(files: &[(String, Vec<u8>)]) -> Vec<(String, Arc<RgbaImage>)> {
         files
             .iter()
-            .filter_map(|(key, path)| {
-                let image = image::open(path).ok()?;
+            .filter_map(|(key, bytes)| {
+                let image = image::load_from_memory(bytes).ok()?;
                 Some((key.clone(), Arc::new(image.to_rgba8())))
             })
             .collect()
     }
 
-    /// Keeps images decoded by [`Self::decode_files`]. Must not be given
+    /// Keeps images decoded by [`Self::decode`]. Must not be given
     /// files listed before the textures were last replaced.
     pub fn apply_preloaded(&mut self, images: Vec<(String, Arc<RgbaImage>)>) {
         let mut decoded = self.decoded.borrow_mut();
@@ -289,7 +289,11 @@ mod tests {
             ]
         );
         // The unreadable file is skipped, not replaced by the fallback.
-        let decoded = TextureLibrary::decode_files(&files);
+        let read: Vec<(String, Vec<u8>)> = files
+            .iter()
+            .filter_map(|(key, path)| Some((key.clone(), fs::read(path).ok()?)))
+            .collect();
+        let decoded = TextureLibrary::decode(&read);
         assert_eq!(decoded.len(), 1);
         library.apply_preloaded(decoded);
         fs::remove_dir_all(dir).ok();

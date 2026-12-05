@@ -1,12 +1,14 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak, mpsc};
+use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui;
 use image::RgbaImage;
 
 use crate::block_models::{ModelFiles, ModelLibrary};
+use crate::cache_bundle;
 use crate::config::{CONFIG, Config};
 use crate::constants::HOTBAR_LABEL_WIDTH_FRACTION;
 use crate::export;
@@ -62,6 +64,46 @@ pub struct App {
     /// Batches from the worker reading every cached model and texture ahead
     /// of use. `None` once it has finished.
     preload: Option<mpsc::Receiver<Preloaded>>,
+    /// Wakes the editor from a worker thread when its result is ready.
+    ctx: egui::Context,
+    /// The answer to the dialog that is open, from the worker showing it.
+    dialog: Option<mpsc::Receiver<Option<ribbon::Action>>>,
+    /// Set by the manifest watcher when a cache manifest changed on disk.
+    manifests_changed: Arc<AtomicBool>,
+    /// When the last frame finished, for reporting a late one.
+    last_frame_end: Option<Instant>,
+}
+
+/// Watches the modification times of `paths` from a worker thread, so the
+/// editor never waits on the disk to learn that nothing changed. A change
+/// sets `changed` and wakes the editor. Ends when `changed` is dropped.
+fn watch_manifests(paths: Vec<PathBuf>, changed: Weak<AtomicBool>, ctx: egui::Context) {
+    let modified = |paths: &[PathBuf]| -> Vec<Option<SystemTime>> {
+        paths
+            .iter()
+            .map(|path| std::fs::metadata(path).ok()?.modified().ok())
+            .collect()
+    };
+    std::thread::spawn(move || {
+        let mut seen = modified(&paths);
+        let mut checks_left = 0;
+        loop {
+            std::thread::sleep(Config::MANIFEST_POLL_INTERVAL);
+            let Some(changed) = changed.upgrade() else {
+                return;
+            };
+            let now = modified(&paths);
+            if now != seen {
+                seen = now;
+                checks_left = 1 + Config::MANIFEST_SETTLE_CHECKS;
+            }
+            if checks_left > 0 {
+                checks_left -= 1;
+                changed.store(true, Ordering::Relaxed);
+                ctx.request_repaint();
+            }
+        }
+    });
 }
 
 impl App {
@@ -93,7 +135,16 @@ impl App {
             jar_import: None,
             nbt_import: None,
             preload: None,
+            ctx: cc.egui_ctx.clone(),
+            dialog: None,
+            manifests_changed: Arc::new(AtomicBool::new(false)),
+            last_frame_end: None,
         };
+        watch_manifests(
+            app.models.manifest_paths(),
+            Arc::downgrade(&app.manifests_changed),
+            cc.egui_ctx.clone(),
+        );
         app.start_preload();
         app
     }
@@ -102,24 +153,56 @@ impl App {
     /// placing or rotating a block for the first time does not wait on the
     /// disk. A block used before its files arrive reads them itself.
     ///
+    /// The files are read from the one-file bundle of each cache
+    /// ([`cache_bundle`]) when it is up to date, which takes a moment where
+    /// opening thousands of small files can take over a minute.
+    ///
     /// Called whenever the libraries are replaced: dropping the previous
     /// receiver discards what the old worker read and stops it.
     fn start_preload(&mut self) {
         let model_files = self.models.geometry_files();
         let texture_files = self.textures.files();
+        let ctx = self.ctx.clone();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            for batch in model_files.chunks(Config::PRELOAD_BATCH_FILES) {
-                let read = ModelLibrary::read_geometry_files(batch);
-                if tx.send(Preloaded::Models(read)).is_err() {
-                    return;
-                }
+            let started = Instant::now();
+            // Set once the editor has replaced its libraries and dropped
+            // the receiver: nothing more is wanted from this worker.
+            let mut stopped = false;
+            cache_bundle::read_all(
+                &Config::models_bundle_path(),
+                &Config::models_manifest_path(),
+                &model_files,
+                Config::PRELOAD_BATCH_FILES,
+                |batch| {
+                    let parsed = ModelLibrary::parse_geometry(batch);
+                    stopped = tx.send(Preloaded::Models(parsed)).is_err();
+                    ctx.request_repaint();
+                    !stopped
+                },
+            );
+            if stopped {
+                return;
             }
-            for batch in texture_files.chunks(Config::PRELOAD_BATCH_FILES) {
-                let decoded = TextureLibrary::decode_files(batch);
-                if tx.send(Preloaded::Textures(decoded)).is_err() {
-                    return;
-                }
+            cache_bundle::read_all(
+                &Config::textures_bundle_path(),
+                &Config::textures_manifest_path(),
+                &texture_files,
+                Config::PRELOAD_BATCH_FILES,
+                |batch| {
+                    let decoded = TextureLibrary::decode(batch);
+                    stopped = tx.send(Preloaded::Textures(decoded)).is_err();
+                    ctx.request_repaint();
+                    !stopped
+                },
+            );
+            if !stopped {
+                log::info!(
+                    "preloaded {} model and {} texture files in {:.1?}",
+                    model_files.len(),
+                    texture_files.len(),
+                    started.elapsed()
+                );
             }
         });
         self.preload = Some(rx);
@@ -178,10 +261,11 @@ impl App {
         }
     }
 
-    /// Reloads the block picker when `_models.cache.json` changes on disk.
-    /// Skipped while a jar import is in flight; that path already applies the new map.
+    /// Reloads the block picker when the manifest watcher saw a cache
+    /// manifest change on disk. Put off while a jar import is in flight; that
+    /// path already applies the new map.
     fn poll_model_manifest(&mut self) {
-        if self.jar_import.is_some() {
+        if self.jar_import.is_some() || !self.manifests_changed.swap(false, Ordering::Relaxed) {
             return;
         }
         if self.models.reload_if_changed() {
@@ -304,6 +388,58 @@ impl App {
                     Err(err) => log::error!("failed to import {}: {err}", path.display()),
                 }
             }
+        }
+    }
+
+    /// Carries out a menu command. One that needs an answer from the user
+    /// shows its dialog on a worker thread, so the editor keeps drawing
+    /// while the dialog opens and stays open; [`Self::poll_dialog`] takes
+    /// the answer.
+    fn run_command(
+        &mut self,
+        command: ribbon::Command,
+        frame: &eframe::Frame,
+        ctx: &egui::Context,
+    ) {
+        let design_empty = self.world.blocks().next().is_none();
+        match command {
+            ribbon::Command::ResetView => self.viewport.reset_view(),
+            // There are no blocks to lose, so nothing to confirm.
+            ribbon::Command::ClearDesign if design_empty => self.clear_design(),
+            _ if self.dialog.is_some() => {}
+            _ => {
+                let dialog = command.dialog(frame);
+                let ctx = ctx.clone();
+                let (tx, rx) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(dialog());
+                    ctx.request_repaint();
+                });
+                self.dialog = Some(rx);
+            }
+        }
+    }
+
+    /// Acts on the answer to the open dialog once the user has given it.
+    fn poll_dialog(&mut self) {
+        let Some(rx) = &self.dialog else {
+            return;
+        };
+        let answer = match rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => None,
+            Ok(answer) => answer,
+        };
+        self.dialog = None;
+        match answer {
+            Some(ribbon::Action::SetJar(path)) => self.start_jar_import(path),
+            Some(ribbon::Action::ImportNbt(path)) => self.start_nbt_import(path),
+            Some(ribbon::Action::ExportNbt(path)) => self.export_nbt(&path),
+            Some(ribbon::Action::ExportObj(path)) => self.export_obj(&path),
+            Some(ribbon::Action::ExportGlb(path)) => self.export_glb(&path),
+            Some(ribbon::Action::ClearDesign) => self.clear_design(),
+            Some(ribbon::Action::ResetView) => self.viewport.reset_view(),
+            None => {}
         }
     }
 
@@ -450,7 +586,19 @@ impl eframe::App for App {
         });
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let frame_start = Instant::now();
+        if let Some(ended) = self.last_frame_end
+            && ui.ctx().requested_repaint_last_pass()
+        {
+            let waited = frame_start.duration_since(ended);
+            if waited > Config::SLOW_FRAME {
+                log::warn!(
+                    "stall: {waited:.0?} between frames although a repaint was asked for at once; the time went outside the editor's own code (uploading to the GPU, presenting, the graphics driver or the system), or the window was hidden"
+                );
+            }
+        }
+        self.poll_dialog();
         self.poll_jar_import();
         self.poll_nbt_import();
         self.poll_model_manifest();
@@ -461,20 +609,15 @@ impl eframe::App for App {
         let busy = ribbon::Busy {
             jar: self.jar_import.is_some(),
             nbt: self.nbt_import.is_some(),
+            dialog: self.dialog.is_some(),
         };
+        let polled = Instant::now();
 
         egui::Panel::top("ribbon").resizable(false).show(ui, |ui| {
-            let design_empty = self.world.blocks().next().is_none();
-            match ribbon::show(ui, busy, self.models.needs_reimport(), design_empty) {
-                Some(ribbon::Action::SetJar(path)) => self.start_jar_import(path),
-                Some(ribbon::Action::ImportNbt(path)) => self.start_nbt_import(path),
-                Some(ribbon::Action::ExportNbt(path)) => self.export_nbt(&path),
-                Some(ribbon::Action::ExportObj(path)) => self.export_obj(&path),
-                Some(ribbon::Action::ExportGlb(path)) => self.export_glb(&path),
-                Some(ribbon::Action::ClearDesign) => self.clear_design(),
-                Some(ribbon::Action::ResetView) => self.viewport.reset_view(),
-                None => return,
-            }
+            let Some(command) = ribbon::show(ui, busy, self.models.needs_reimport()) else {
+                return;
+            };
+            self.run_command(command, frame, ui.ctx());
             ui.ctx().request_repaint();
         });
 
@@ -537,6 +680,7 @@ impl eframe::App for App {
             });
         });
 
+        let panels = Instant::now();
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(egui::Color32::from_rgb(24, 24, 27)))
             .show(ui, |ui| {
@@ -550,6 +694,18 @@ impl eframe::App for App {
                     &self.textures,
                 );
             });
+
+        let frame_end = Instant::now();
+        let took = frame_end.duration_since(frame_start);
+        if took > Config::SLOW_FRAME {
+            log::warn!(
+                "slow frame: {took:.0?} (background results {:.0?}, menus and panels {:.0?}, viewport edits and meshing {:.0?})",
+                polled.duration_since(frame_start),
+                panels.duration_since(polled),
+                frame_end.duration_since(panels),
+            );
+        }
+        self.last_frame_end = Some(frame_end);
 
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }

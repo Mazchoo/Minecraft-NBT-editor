@@ -2,6 +2,7 @@
 
 mod app;
 mod block_models;
+mod cache_bundle;
 mod config;
 mod constants;
 mod custom_block_keys;
@@ -21,7 +22,20 @@ mod world;
 use eframe::egui;
 
 fn main() -> eframe::Result {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let mut logger =
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
+    // With `Config::LOG_TO_FILE` on, the log, slow frames included, goes to
+    // a file beside the caches, started afresh on each run. With it off the
+    // log goes to the console, which a release build does not have.
+    if config::Config::LOG_TO_FILE {
+        match std::fs::File::create(constants::LOG_FILE) {
+            Ok(file) => {
+                logger.target(env_logger::Target::Pipe(Box::new(file)));
+            }
+            Err(err) => eprintln!("could not create {}: {err}", constants::LOG_FILE),
+        }
+    }
+    logger.init();
 
     let native_options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,

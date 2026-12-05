@@ -4,7 +4,8 @@ use eframe::egui;
 
 use crate::constants::{EXPORT_FILE_NAME, GLB_EXPORT_FILE_NAME, OBJ_EXPORT_FILE_NAME};
 
-/// A menu command, with the file the user picked for it where it needs one.
+/// What a menu command does once the user has answered its dialog, with the
+/// file they picked where it needs one.
 pub enum Action {
     /// Return the camera to the view it starts with, as the Q key does.
     ResetView,
@@ -17,115 +18,109 @@ pub enum Action {
     ClearDesign,
 }
 
-/// Imports running in the background. Each disables its own menu entry and
-/// shows a spinner.
+/// A menu entry the user clicked. Most need an answer from a dialog before
+/// they become an [`Action`]; see [`Command::dialog`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    ResetView,
+    SetJar,
+    ImportNbt,
+    ExportNbt,
+    ExportObj,
+    ExportGlb,
+    ClearDesign,
+}
+
+/// Shows a command's dialog and waits for the answer: `None` when the user
+/// cancelled. It blocks until then, so it is run on a worker thread and the
+/// editor keeps drawing behind the dialog.
+pub type Dialog = Box<dyn FnOnce() -> Option<Action> + Send>;
+
+impl Command {
+    /// The dialog that turns this command into an [`Action`], owned by the
+    /// window of `parent` so it stays in front of the editor.
+    pub fn dialog(self, parent: &eframe::Frame) -> Dialog {
+        let file = |title: &str, kind: &str, extension: &str| {
+            rfd::FileDialog::new()
+                .set_parent(parent)
+                .set_title(title)
+                .add_filter(kind, &[extension])
+        };
+        match self {
+            Self::ResetView => Box::new(|| Some(Action::ResetView)),
+            Self::ImportNbt => {
+                let dialog = file("Import NBT", "Structure NBT", "nbt");
+                Box::new(move || dialog.pick_file().map(Action::ImportNbt))
+            }
+            Self::SetJar => {
+                let dialog = file("Set Minecraft Jar", "Minecraft Jar", "jar");
+                Box::new(move || dialog.pick_file().map(Action::SetJar))
+            }
+            Self::ExportNbt => {
+                let dialog =
+                    file("Export NBT", "Structure NBT", "nbt").set_file_name(EXPORT_FILE_NAME);
+                Box::new(move || dialog.save_file().map(Action::ExportNbt))
+            }
+            Self::ExportObj => {
+                let dialog =
+                    file("Export OBJ", "Wavefront OBJ", "obj").set_file_name(OBJ_EXPORT_FILE_NAME);
+                Box::new(move || dialog.save_file().map(Action::ExportObj))
+            }
+            Self::ExportGlb => {
+                let dialog =
+                    file("Export GLB", "Binary glTF", "glb").set_file_name(GLB_EXPORT_FILE_NAME);
+                Box::new(move || dialog.save_file().map(Action::ExportGlb))
+            }
+            Self::ClearDesign => {
+                let dialog = rfd::MessageDialog::new()
+                    .set_parent(parent)
+                    .set_level(rfd::MessageLevel::Warning)
+                    .set_title("Clear Design")
+                    .set_description(
+                        "Remove every block from the current design? This cannot be undone.",
+                    )
+                    .set_buttons(rfd::MessageButtons::OkCancel);
+                Box::new(move || {
+                    (dialog.show() == rfd::MessageDialogResult::Ok).then_some(Action::ClearDesign)
+                })
+            }
+        }
+    }
+}
+
+/// Work in progress that disables menu entries. Each import disables its own
+/// entry and shows a spinner; an open dialog disables every entry that would
+/// open another.
 #[derive(Clone, Copy)]
 pub struct Busy {
     pub jar: bool,
     pub nbt: bool,
+    pub dialog: bool,
 }
 
+/// Draws the menu bar and returns the entry clicked this frame, if any.
 /// `needs_reimport` shows a notice that the cached jar data is out of date.
-/// `design_empty` lets Clear Design skip its confirmation: there are no blocks
-/// to lose.
-pub fn show(
-    ui: &mut egui::Ui,
-    busy: Busy,
-    needs_reimport: bool,
-    design_empty: bool,
-) -> Option<Action> {
-    let mut action = None;
+pub fn show(ui: &mut egui::Ui, busy: Busy, needs_reimport: bool) -> Option<Command> {
+    let mut command = None;
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| {
-            if ui
-                .add_enabled(!busy.nbt, egui::Button::new("Import NBT"))
-                .clicked()
-            {
-                ui.close();
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Structure NBT", &["nbt"])
-                    .set_title("Import NBT")
-                    .pick_file()
+            let mut entry = |ui: &mut egui::Ui, enabled: bool, label: &str, picked: Command| {
+                if ui
+                    .add_enabled(enabled && !busy.dialog, egui::Button::new(label))
+                    .clicked()
                 {
-                    action = Some(Action::ImportNbt(path));
+                    ui.close();
+                    command = Some(picked);
                 }
-            }
-            if ui
-                .add_enabled(!busy.jar, egui::Button::new("Set Minecraft Jar"))
-                .clicked()
-            {
-                ui.close();
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Minecraft Jar", &["jar"])
-                    .set_title("Set Minecraft Jar")
-                    .pick_file()
-                {
-                    action = Some(Action::SetJar(path));
-                }
-            }
+            };
+            entry(ui, !busy.nbt, "Import NBT", Command::ImportNbt);
+            entry(ui, !busy.jar, "Set Minecraft Jar", Command::SetJar);
             ui.separator();
-            if ui
-                .add_enabled(!busy.nbt, egui::Button::new("Export NBT"))
-                .clicked()
-            {
-                ui.close();
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Structure NBT", &["nbt"])
-                    .set_title("Export NBT")
-                    .set_file_name(EXPORT_FILE_NAME)
-                    .save_file()
-                {
-                    action = Some(Action::ExportNbt(path));
-                }
-            }
-            if ui
-                .add_enabled(!busy.nbt, egui::Button::new("Export OBJ"))
-                .clicked()
-            {
-                ui.close();
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Wavefront OBJ", &["obj"])
-                    .set_title("Export OBJ")
-                    .set_file_name(OBJ_EXPORT_FILE_NAME)
-                    .save_file()
-                {
-                    action = Some(Action::ExportObj(path));
-                }
-            }
-            if ui
-                .add_enabled(!busy.nbt, egui::Button::new("Export GLB"))
-                .clicked()
-            {
-                ui.close();
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Binary glTF", &["glb"])
-                    .set_title("Export GLB")
-                    .set_file_name(GLB_EXPORT_FILE_NAME)
-                    .save_file()
-                {
-                    action = Some(Action::ExportGlb(path));
-                }
-            }
+            entry(ui, !busy.nbt, "Export NBT", Command::ExportNbt);
+            entry(ui, !busy.nbt, "Export OBJ", Command::ExportObj);
+            entry(ui, !busy.nbt, "Export GLB", Command::ExportGlb);
             ui.separator();
-            if ui
-                .add_enabled(!busy.nbt, egui::Button::new("Clear Design"))
-                .clicked()
-            {
-                ui.close();
-                let confirmed = design_empty
-                    || rfd::MessageDialog::new()
-                        .set_level(rfd::MessageLevel::Warning)
-                        .set_title("Clear Design")
-                        .set_description(
-                            "Remove every block from the current design? This cannot be undone.",
-                        )
-                        .set_buttons(rfd::MessageButtons::OkCancel)
-                        .show()
-                        == rfd::MessageDialogResult::Ok;
-                if confirmed {
-                    action = Some(Action::ClearDesign);
-                }
-            }
+            entry(ui, !busy.nbt, "Clear Design", Command::ClearDesign);
         });
         ui.menu_button("View", |ui| {
             if ui
@@ -133,7 +128,7 @@ pub fn show(
                 .clicked()
             {
                 ui.close();
-                action = Some(Action::ResetView);
+                command = Some(Command::ResetView);
             }
         });
         let busy_label = match (busy.jar, busy.nbt) {
@@ -153,5 +148,5 @@ pub fn show(
             );
         }
     });
-    action
+    command
 }

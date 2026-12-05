@@ -18,3 +18,13 @@ zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 fastnbt = "2.6.3"
+
+# Unoptimised, the editor's own code runs over ten times slower than a release
+# build, which shows as hitches when importing, rotating or deleting. A debug
+# build keeps its checks and debug info but is optimised enough to feel the
+# same; dependencies are compiled once, fully optimised.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

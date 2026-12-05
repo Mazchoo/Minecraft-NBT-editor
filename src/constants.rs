@@ -15,6 +15,18 @@ pub const TEXTURES_MANIFEST_FILE: &str = "_textures.cache.json";
 /// File name of the model cache manifest at the repository root.
 pub const MODELS_MANIFEST_FILE: &str = "_models.cache.json";
 
+/// File name of the one-file copy of the model cache directory, at the
+/// repository root.
+pub const MODELS_BUNDLE_FILE: &str = "_models.cache.bundle";
+
+/// File name of the one-file copy of the texture cache directory, at the
+/// repository root.
+pub const TEXTURES_BUNDLE_FILE: &str = "_textures.cache.bundle";
+
+/// File name of the log written at the repository root when
+/// `Config::LOG_TO_FILE` is on.
+pub const LOG_FILE: &str = "editor.log";
+
 /// File name of the blockstate cache manifest at the repository root.
 pub const BLOCKSTATES_MANIFEST_FILE: &str = "_blockstates.cache.json";
 

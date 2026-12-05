@@ -110,6 +110,18 @@ Imported from the same jar walk as textures.
 
 *   **Reload.** The manifest is reloaded when its modification time changes, except during a jar
     import.
+    A watcher thread checks the modification times, so the UI thread never waits on the disk to
+    learn that nothing changed.
+*   **Bundles.** `./_models.cache.bundle` and `./_textures.cache.bundle` (`src/cache_bundle.rs`)
+    each hold the bytes of every file of one cache directory. At startup a worker reads the
+    bundle instead of thousands of small files, whose first read can take over a minute on a
+    removable drive. A bundle is stamped with its manifest's size and modification time and is
+    rebuilt from the files when that differs. Gitignored; deleting one is always safe.
+*   **No blocking on the UI thread.** File and confirmation dialogs are shown from a worker
+    thread; the menu entries that open one are disabled until it is answered. A frame slower
+    than `Config::SLOW_FRAME` is logged with where the time went. With
+    `Config::LOG_TO_FILE` on, the log is written to `./editor.log`; with it off a release build
+    logs nowhere.
 *   **Modules** (`src/block_models/`): `block_model.rs` (record), `model_json.rs` (serde types),
     `library.rs` (dictionary, manifest, resolution). Extraction: `src/import/jar/models.rs`.
 
