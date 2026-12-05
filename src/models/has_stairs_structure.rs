@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::constants::{FACING_PROPERTY, HALF_PROPERTY, SHAPE_PROPERTY, STAIR_SHAPES};
+use crate::variants_constants::{FACING_PROPERTY, HALF_PROPERTY, SHAPE_PROPERTY, STAIR_SHAPES};
 
 /// Whether `properties` are those of a stair: a facing, a half and one of the
 /// stair shapes. Rails share the shape property but none of its stair values,

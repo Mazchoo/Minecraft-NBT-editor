@@ -371,6 +371,15 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
     | Middle of a horizontal edge (8) | Straight, `facing` that edge; `half` from the edge's height |
     | Middle of a vertical edge (4) | Inner corner around that edge; `half` unchanged |
     | Middle of the face | The selected variant, unchanged |
+*   **Click** with Extend and a fence or wall selected (6.5) joins it by the same parts. A wall's
+    arms are `tall` and its post is always raised:
+
+    | Part | Fence or wall placed |
+    | --- | --- |
+    | Corner (8) | Post with the two arms that go around that corner |
+    | Middle of a horizontal edge (8) | Post with one arm towards that edge |
+    | Middle of a vertical edge (4) | Post with the two arms that go around that edge |
+    | Middle of the face | Lone post |
 *   **Click** with Rotate turns the highlighted block about the axis through the hit face (6.6).
 *   **Click** with Variant changes the highlighted block to its next variant (6.8).
 *   **Click** with Push moves the highlighted block one cell away from the hit face, together
@@ -429,7 +438,7 @@ Each edit is a `Transaction`. `History` applies it, keeps the last `Config::undo
 | Transaction | Apply | Undo |
 | --- | --- | --- |
 | `PlaceBlock` | Place a block state in an empty cell | Remove it, if the cell still holds that state |
-| `PlaceBlockFacing` | `PlaceBlock` with `facing` set to the hit face, or a stair shaped by the clicked part (6.1) | Same as `PlaceBlock` |
+| `PlaceBlockFacing` | `PlaceBlock` with `facing` set to the hit face, or a stair, fence or wall shaped by the clicked part (6.1) | Same as `PlaceBlock` |
 | `PlaceCuboid` | Place one block state in every empty cell of a cuboid of cells | Remove each placed block whose cell still holds that state |
 | `PlaceEllipsoid` | Place one block state in every empty cell of the ellipsoid inscribed in a box of cells | Remove each placed block whose cell still holds that state |
 | `PlaceSquare` | Place one block state in every empty cell of a box of cells | Remove each placed block whose cell still holds that state |
@@ -474,8 +483,17 @@ it.
     multipart block the first combination that draws a model. A multipart block's `down`
     property varies slowest with `true` first, so it starts attached to the block below: a chorus
     plant starts as its core with an arm to the ground.
+*   Every variant of every block can be reached with the Variant tool. For convenience, a block
+    whose properties fit a known pattern (a stair, a fence, a wall) is also shaped by the part of
+    the cell that was clicked when it is placed (6.1), and lists its variants in an order that
+    makes them easier to find. A pattern is recognised by the block's properties, not its name.
 *   A stair lists the shapes of each `facing` and `half` as `straight`, `outer_left`,
     `outer_right`, `inner_left`, `inner_right`, and starts on `straight`.
+*   A fence (a boolean for each of the four sides, no `up` or `down`; glass panes and iron bars
+    too) lists its lone post first, then the east-west run, then the north-south run, then every
+    other combination.
+*   A wall (a height of `none`, `low` or `tall` for each side, and a boolean `up` for its post)
+    lists the same three first, with `tall` arms and its post raised.
 *   Properties hand-built geometry reads but the blockstate file does not list multiply the
     states, default value first: beds list `part=foot` and `part=head`.
 *   **Tab** moves to the next variant and **Shift+Tab** to the previous, wrapping. Both are
@@ -503,7 +521,7 @@ about every face. The result is the first of these that applies (`viewport::rota
     tipped on its side becomes `axis=x`; stairs turned about the vertical take the next `facing`
     although their variants keep the planks running one way.
 3.  **A free turn.** The state keeps its properties and gains `editor_turn`
-    (`constants::TURN_PROPERTY`), the faces its top and north side now point to, as
+    (`variants_constants::TURN_PROPERTY`), the faces its top and north side now point to, as
     `{top}_{north}`: a door laid flat, a barrel spun on its end, a chest on its side.
 
 *   A free turn is applied to every part after the part's own rotation (5.6). Free turns add up,
@@ -540,7 +558,7 @@ about every face. The result is the first of these that applies (`viewport::rota
     one is written out first when some value of it changes how the block is drawn
     (`Block::draws_like`), as the value that draws it the same
     (`BlockState::with_implicit_orientation`). `rotation` tries 0, 4, 8, 12; `facing` tries
-    `constants::IMPLICIT_FACINGS` in order.
+    `variants_constants::IMPLICIT_FACINGS` in order.
 
 ### 6.7. Flipping
 

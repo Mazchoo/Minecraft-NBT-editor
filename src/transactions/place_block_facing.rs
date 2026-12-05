@@ -1,9 +1,9 @@
 use glam::IVec3;
 
 use super::{PlaceBlock, Transaction};
-use crate::constants::{AXIS_PROPERTY, FACING_PROPERTY};
 use crate::models::Face;
 use crate::models::has_stairs_structure::has_stairs_structure;
+use crate::variants_constants::{AXIS_PROPERTY, FACING_PROPERTY};
 use crate::world::{BlockState, World};
 
 /// Places one block in an empty cell with its bottom facing the block it was
@@ -13,7 +13,8 @@ use crate::world::{BlockState, World};
 /// unchanged when that part is the middle of the face. A fence is joined
 /// to sit in the clicked part the same way ([`BlockState::fence_in`]): a
 /// post in the middle of the face, a post with one arm towards an edge, two
-/// arms around a corner. Any other block has `facing` set to the clicked face, so it points away from it. Undo is the
+/// arms around a corner. A wall is joined by the same parts
+/// ([`BlockState::wall_in`]), its arms tall. Any other block has `facing` set to the clicked face, so it points away from it. Undo is the
 /// same as for [`PlaceBlock`].
 pub struct PlaceBlockFacing {
     placement: PlaceBlock,
@@ -30,7 +31,7 @@ impl PlaceBlockFacing {
             if let Some(shaped) = state.stairs_in(part) {
                 state = shaped;
             }
-        } else if let Some(joined) = state.fence_in(part) {
+        } else if let Some(joined) = state.fence_in(part).or_else(|| state.wall_in(part)) {
             state = joined;
         } else if state.properties.contains_key(AXIS_PROPERTY) {
             state
@@ -173,6 +174,38 @@ mod tests {
         assert_eq!(
             ["north", "east", "south", "west"].map(joined),
             [Some("true"), Some("true"), Some("false"), Some("false")]
+        );
+        assert!(!placed.properties.contains_key(FACING_PROPERTY));
+    }
+
+    #[test]
+    fn a_wall_is_joined_by_the_clicked_part_and_gains_no_facing() {
+        let wall = BlockState::new(
+            "cobblestone_wall",
+            ["north", "east", "south", "west"]
+                .map(|side| (side.to_owned(), "low".to_owned()))
+                .into_iter()
+                .chain([("up".to_owned(), "false".to_owned())])
+                .collect(),
+        );
+        let mut world = World::new();
+        let part = IVec3::new(0, -1, -1);
+        assert_reversible(
+            &mut world,
+            PlaceBlockFacing::new(IVec3::ZERO, wall.clone(), Face::Up, part),
+        );
+        PlaceBlockFacing::new(IVec3::ZERO, wall.clone(), Face::Up, part).apply(&mut world);
+        let placed = world.get(IVec3::ZERO).unwrap();
+        let value = |name: &str| placed.properties.get(name).map(String::as_str);
+        assert_eq!(
+            ["north", "east", "south", "west", "up"].map(value),
+            [
+                Some("tall"),
+                Some("none"),
+                Some("none"),
+                Some("none"),
+                Some("true")
+            ]
         );
         assert!(!placed.properties.contains_key(FACING_PROPERTY));
     }

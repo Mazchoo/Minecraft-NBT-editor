@@ -60,9 +60,9 @@ impl Transaction for ChangeVariant {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::constants::AXIS_PROPERTY;
     use crate::transactions::History;
     use crate::transactions::testing::{assert_reversible, snapshot};
+    use crate::variants_constants::AXIS_PROPERTY;
 
     fn axis(value: &str) -> BTreeMap<String, String> {
         BTreeMap::from([(AXIS_PROPERTY.to_owned(), value.to_owned())])

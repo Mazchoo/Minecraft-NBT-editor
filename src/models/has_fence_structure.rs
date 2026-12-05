@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::constants::{DOWN_PROPERTY, FALSE_VALUE, SIDE_PROPERTIES, TRUE_VALUE, UP_PROPERTY};
+use crate::variants_constants::{
+    DOWN_PROPERTY, FALSE_VALUE, SIDE_PROPERTIES, TRUE_VALUE, UP_PROPERTY,
+};
 
 /// Whether `properties` are those of a fence: a boolean for each of the four
 /// sides and none for above or below. Glass panes and iron bars join their

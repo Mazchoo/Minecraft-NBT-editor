@@ -7,9 +7,10 @@ use glam::{IVec3, Vec3};
 use super::block::Face;
 use crate::constants::{
     AGE_PROPERTY, FOLIAGE_TINT, GRASS_TINT, LILY_PAD_TINT, NO_TINT, POWER_PROPERTY, STEM_TINTS,
-    TURN_PROPERTY, WATER_TINT,
+    WATER_TINT,
 };
 use crate::custom_block_keys::CustomBlockKey;
+use crate::variants_constants::TURN_PROPERTY;
 
 /// A single-axis rotation in model space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -314,7 +315,7 @@ impl StateRotation {
         }
         // `facing` turns the block so its top points that way and its bottom
         // rests against the neighbour on the opposite side.
-        if let Some(facing) = properties.get(crate::constants::FACING_PROPERTY) {
+        if let Some(facing) = properties.get(crate::variants_constants::FACING_PROPERTY) {
             return match facing.as_str() {
                 "down" => Self::new(180, 0),
                 "north" => Self::new(90, 0),

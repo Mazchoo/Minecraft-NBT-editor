@@ -56,9 +56,9 @@ impl Transaction for RotateBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::constants::{AXIS_PROPERTY, FACING_PROPERTY};
     use crate::transactions::History;
     use crate::transactions::testing::{assert_reversible, snapshot};
+    use crate::variants_constants::{AXIS_PROPERTY, FACING_PROPERTY};
 
     fn state(id: &str, property: &str, value: &str) -> BlockState {
         let mut state = BlockState::default_of(id);

@@ -1,7 +1,7 @@
 use glam::{IVec3, Vec3};
 
-use crate::constants::STAIR_PLACEMENT_PARTS;
 use crate::models::Face;
+use crate::variants_constants::STAIR_PLACEMENT_PARTS;
 
 /// Maximum ray travel, in blocks, for placement picking.
 const MAX_DISTANCE: f32 = 256.0;
@@ -267,8 +267,14 @@ mod tests {
             cell: IVec3::ZERO,
             face: Face::Up,
         };
-        assert_eq!(hit.layer_on_normal(Vec3::new(-5.0, 9.0, 0.5), Vec3::NEG_Y), None);
-        assert_eq!(hit.layer_on_normal(Vec3::new(-5.0, 2.5, 0.5), Vec3::NEG_X), None);
+        assert_eq!(
+            hit.layer_on_normal(Vec3::new(-5.0, 9.0, 0.5), Vec3::NEG_Y),
+            None
+        );
+        assert_eq!(
+            hit.layer_on_normal(Vec3::new(-5.0, 2.5, 0.5), Vec3::NEG_X),
+            None
+        );
     }
 
     #[test]

@@ -2,15 +2,17 @@ use std::collections::BTreeMap;
 
 use glam::IVec3;
 
-use crate::constants::{
-    AXIS_PROPERTY, DEFAULT_NAMESPACE, FACING_PROPERTY, FALSE_VALUE, FLIPPED_VALUES, HALF_BOTTOM,
-    HALF_PROPERTY, HALF_TOP, IMPLICIT_FACINGS, ROTATION_PROPERTY, ROTATION_STEPS, SHAPE_PROPERTY,
-    SIDE_PROPERTIES, STAIR_INNER_LEFT, STAIR_INNER_RIGHT, STAIR_OUTER_LEFT, STAIR_OUTER_RIGHT,
-    STAIR_STRAIGHT, TRUE_VALUE, TURN_PROPERTY,
-};
+use crate::constants::DEFAULT_NAMESPACE;
 use crate::models::has_fence_structure::has_fence_structure;
 use crate::models::has_stairs_structure::has_stairs_structure;
+use crate::models::has_wall_structure::has_wall_structure;
 use crate::models::{Face, StateRotation};
+use crate::variants_constants::{
+    AXIS_PROPERTY, FACING_PROPERTY, FALSE_VALUE, FLIPPED_VALUES, HALF_BOTTOM, HALF_PROPERTY,
+    HALF_TOP, IMPLICIT_FACINGS, ROTATION_PROPERTY, ROTATION_STEPS, SHAPE_PROPERTY, SIDE_PROPERTIES,
+    STAIR_INNER_LEFT, STAIR_INNER_RIGHT, STAIR_OUTER_LEFT, STAIR_OUTER_RIGHT, STAIR_STRAIGHT,
+    TRUE_VALUE, TURN_PROPERTY, UP_PROPERTY, WALL_JOINED_HEIGHT, WALL_NONE,
+};
 
 /// One entry of a structure's `palette`: the block's `Name` and `Properties`,
 /// exactly as they are written to the NBT file.
@@ -197,15 +199,30 @@ impl BlockState {
         if !has_fence_structure(&self.properties) {
             return None;
         }
-        let joined = match (sides_of(part), part.y) {
-            ([Some(side), None] | [None, Some(side)], level) if level != 0 => vec![side],
-            ([Some(first), Some(second)], _) => vec![first, second],
-            _ => Vec::new(),
-        };
+        let joined = joined_sides(part);
         let mut out = self.clone();
         for side in SIDE_PROPERTIES {
             let on = joined.iter().any(|face| face.name() == side);
             let value = if on { TRUE_VALUE } else { FALSE_VALUE };
+            out.properties.insert(side.to_owned(), value.to_owned());
+        }
+        Some(out)
+    }
+
+    /// This wall joined to sit in `part` of its cell, by the same parts as a
+    /// fence ([`Self::fence_in`]): its post is raised and each arm is
+    /// [`WALL_JOINED_HEIGHT`]. `None` for a state that is not a wall.
+    pub fn wall_in(&self, part: IVec3) -> Option<Self> {
+        if !has_wall_structure(&self.properties) {
+            return None;
+        }
+        let joined = joined_sides(part);
+        let mut out = self.clone();
+        out.properties
+            .insert(UP_PROPERTY.to_owned(), TRUE_VALUE.to_owned());
+        for side in SIDE_PROPERTIES {
+            let on = joined.iter().any(|face| face.name() == side);
+            let value = if on { WALL_JOINED_HEIGHT } else { WALL_NONE };
             out.properties.insert(side.to_owned(), value.to_owned());
         }
         Some(out)
@@ -233,6 +250,17 @@ fn sides_of(part: IVec3) -> [Option<Face>; 2] {
         side if side < 0 => Some(low),
         _ => Some(low.opposite()),
     })
+}
+
+/// The sides a fence or wall in `part` of its cell is joined on: both sides
+/// of a corner or of the middle of a vertical edge, the one side of the
+/// middle of a horizontal edge, and none in the middle of a face.
+fn joined_sides(part: IVec3) -> Vec<Face> {
+    match (sides_of(part), part.y) {
+        ([Some(side), None] | [None, Some(side)], level) if level != 0 => vec![side],
+        ([Some(first), Some(second)], _) => vec![first, second],
+        _ => Vec::new(),
+    }
 }
 
 /// `properties` flipped across the plane parallel to `across`. `facing` and
@@ -439,6 +467,57 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A wall with tall arms on the sides named in `joined`, its post raised
+    /// or not.
+    fn wall(joined: &str, up: &str) -> BlockState {
+        let side = |letter: char| {
+            if joined.contains(letter) {
+                "tall"
+            } else {
+                "none"
+            }
+        };
+        state(&[
+            ("north", side('n')),
+            ("east", side('e')),
+            ("south", side('s')),
+            ("west", side('w')),
+            ("up", up),
+        ])
+    }
+
+    #[test]
+    fn a_wall_is_joined_by_the_same_parts_as_a_fence_with_tall_arms() {
+        let selected = state(&[
+            ("north", "low"),
+            ("east", "low"),
+            ("south", "none"),
+            ("west", "tall"),
+            ("up", "false"),
+        ]);
+        for (part, joined) in [
+            (IVec3::ZERO, ""),
+            (IVec3::NEG_Y, ""),
+            (IVec3::X, ""),
+            (IVec3::new(0, 1, -1), "n"),
+            (IVec3::new(1, -1, 0), "e"),
+            (IVec3::new(0, -1, 1), "s"),
+            (IVec3::new(-1, 1, 0), "w"),
+            (IVec3::new(1, 1, -1), "ne"),
+            (IVec3::new(-1, 0, 1), "sw"),
+        ] {
+            assert_eq!(selected.wall_in(part), Some(wall(joined, "true")), "{part}");
+        }
+    }
+
+    #[test]
+    fn only_walls_are_joined_as_walls() {
+        let part = IVec3::new(1, -1, 1);
+        assert_eq!(fence("ns").wall_in(part), None);
+        assert_eq!(state(&[]).wall_in(part), None);
+        assert_eq!(wall("ns", "true").fence_in(part), None);
     }
 
     #[test]

@@ -5,12 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::model_json::asset_stem;
-use crate::constants::{
-    DOWN_PROPERTY, FACING_PROPERTY, FENCE_RUNS, PROPERTY_VALUE_SETS, SHAPE_PROPERTY,
-    SIDE_PROPERTIES, STAIR_SHAPES, STAIR_STRAIGHT, TRUE_VALUE,
-};
 use crate::models::has_fence_structure::has_fence_structure;
 use crate::models::has_stairs_structure::has_stairs_structure;
+use crate::models::has_wall_structure::has_wall_structure;
+use crate::variants_constants::{
+    DOWN_PROPERTY, FACING_PROPERTY, FENCE_RUNS, PROPERTY_VALUE_SETS, SHAPE_PROPERTY,
+    SIDE_PROPERTIES, STAIR_SHAPES, STAIR_STRAIGHT, TRUE_VALUE, UP_PROPERTY, WALL_JOINED_HEIGHT,
+    WALL_NONE,
+};
 
 /// One `assets/{namespace}/blockstates/{block}.json`, reduced to what the
 /// editor uses. Model ids are stems; weighted model lists keep their first
@@ -215,7 +217,8 @@ impl BlockDefinition {
     /// A multipart block lists every combination of the property values its
     /// conditions test. [`DOWN_PROPERTY`] varies slowest, `true` first, so the
     /// states attached to the block below come first. A fence lists its lone
-    /// post first and then the straight runs of [`FENCE_RUNS`].
+    /// post first and then the straight runs of [`FENCE_RUNS`], and so does
+    /// a wall, with tall arms and its post raised.
     pub fn variants(&self, limit: usize) -> Vec<BTreeMap<String, String>> {
         match self {
             Self::Variants(variants) => {
@@ -256,6 +259,7 @@ impl BlockDefinition {
                         .collect();
                 }
                 order_fence_joins(&mut combinations);
+                order_wall_joins(&mut combinations);
                 combinations
             }
         }
@@ -357,19 +361,49 @@ fn order_fence_joins(variants: &mut [BTreeMap<String, String>]) {
     if !variants.iter().all(has_fence_structure) {
         return;
     }
+    variants.sort_by_key(|variant| join_rank(variant, TRUE_VALUE).unwrap_or(LAST_JOIN_RANK));
+}
+
+/// Sorts the states of a wall as [`order_fence_joins`] does those of a
+/// fence: the lone post, then the straight runs with their post raised and
+/// arms of [`WALL_JOINED_HEIGHT`], then every other state in the order it
+/// already had. States of any other block are left as they are.
+fn order_wall_joins(variants: &mut [BTreeMap<String, String>]) {
+    if !variants.iter().all(has_wall_structure) {
+        return;
+    }
     variants.sort_by_key(|variant| {
-        let joined: Vec<&str> = SIDE_PROPERTIES
-            .into_iter()
-            .filter(|side| variant.get(*side).is_some_and(|value| value == TRUE_VALUE))
-            .collect();
-        if joined.is_empty() {
-            return 0;
-        }
-        FENCE_RUNS
-            .iter()
-            .position(|run| joined.len() == run.len() && run.iter().all(|side| joined.contains(side)))
-            .map_or(FENCE_RUNS.len() + 1, |run| run + 1)
+        let raised = variant.get(UP_PROPERTY).is_some_and(|up| up == TRUE_VALUE);
+        let plain = SIDE_PROPERTIES.iter().all(|side| {
+            variant
+                .get(*side)
+                .is_some_and(|height| height == WALL_NONE || height == WALL_JOINED_HEIGHT)
+        });
+        join_rank(variant, WALL_JOINED_HEIGHT)
+            .filter(|_| raised && plain)
+            .unwrap_or(LAST_JOIN_RANK)
     });
+}
+
+/// Place in a fence's or wall's variants of every state that is neither the
+/// lone post nor one of [`FENCE_RUNS`].
+const LAST_JOIN_RANK: usize = FENCE_RUNS.len() + 1;
+
+/// Place in a fence's or wall's variants of the state joined on exactly the
+/// sides whose property is `on`: 0 for the lone post, then the runs of
+/// [`FENCE_RUNS`]. `None` for any other set of sides.
+fn join_rank(variant: &BTreeMap<String, String>, on: &str) -> Option<usize> {
+    let joined: Vec<&str> = SIDE_PROPERTIES
+        .into_iter()
+        .filter(|side| variant.get(*side).is_some_and(|value| value == on))
+        .collect();
+    if joined.is_empty() {
+        return Some(0);
+    }
+    FENCE_RUNS
+        .iter()
+        .position(|run| joined.len() == run.len() && run.iter().all(|side| joined.contains(side)))
+        .map(|run| run + 1)
 }
 
 /// The values a multipart property can take, given the ones its conditions
@@ -677,6 +711,38 @@ mod tests {
         // The rest keep the order the combinations came in.
         assert_eq!(variants[3], joined("w"));
         assert_eq!(fence.default_variant(&variants), 0);
+    }
+
+    #[test]
+    fn a_wall_lists_its_post_and_then_its_tall_straight_runs() {
+        let wall = BlockDefinition::from_json(
+            br#"{"multipart": [
+                {"when": {"up": "true"}, "apply": {"model": "post"}},
+                {"when": {"north": "low"}, "apply": {"model": "side"}},
+                {"when": {"east": "low"}, "apply": {"model": "side", "y": 90}},
+                {"when": {"south": "low"}, "apply": {"model": "side", "y": 180}},
+                {"when": {"west": "low"}, "apply": {"model": "side", "y": 270}},
+                {"when": {"north": "tall"}, "apply": {"model": "side_tall"}},
+                {"when": {"east": "tall"}, "apply": {"model": "side_tall", "y": 90}},
+                {"when": {"south": "tall"}, "apply": {"model": "side_tall", "y": 180}},
+                {"when": {"west": "tall"}, "apply": {"model": "side_tall", "y": 270}}
+            ]}"#,
+        )
+        .unwrap();
+        let joined = |sides: &str| {
+            let height = |side: char| if sides.contains(side) { "tall" } else { "none" };
+            props(&[
+                ("north", height('n')),
+                ("east", height('e')),
+                ("south", height('s')),
+                ("west", height('w')),
+                ("up", "true"),
+            ])
+        };
+        let variants = wall.variants(1000);
+        assert_eq!(variants.len(), 162);
+        assert_eq!(variants[..3], [joined(""), joined("ew"), joined("ns")]);
+        assert_eq!(wall.default_variant(&variants), 0);
     }
 
     #[test]

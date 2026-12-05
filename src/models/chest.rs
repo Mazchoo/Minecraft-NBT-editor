@@ -10,8 +10,9 @@ use super::block::Face;
 use super::element::Element;
 use super::entity_model::{self, AtlasTile, ModelBox, Placement};
 use super::sign::facing_yaw;
-use crate::constants::{CHEST_TILE_PREFIX, CHEST_TYPE_PROPERTY};
+use crate::constants::CHEST_TILE_PREFIX;
 use crate::custom_block_keys::CustomBlockKey;
+use crate::variants_constants::CHEST_TYPE_PROPERTY;
 
 /// The chest materials, told apart by block name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

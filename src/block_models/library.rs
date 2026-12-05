@@ -7,11 +7,11 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::config::Config;
-use crate::constants::{AXIS_PROPERTY, FACING_PROPERTY, TURN_PROPERTY};
 use crate::custom_block_keys::CustomBlockKey;
 use crate::import::jar::JarError;
 use crate::import::jar::models::import_into_cache;
 use crate::models::{Face, StateRotation};
+use crate::variants_constants::{AXIS_PROPERTY, FACING_PROPERTY, TURN_PROPERTY};
 
 use super::block_definition::{AppliedModel, BlockDefinition};
 use super::block_model::BlockModel;

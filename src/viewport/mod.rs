@@ -10,7 +10,6 @@ use key_events::{cursor_ndc, handle_input};
 
 use crate::block_models::ModelLibrary;
 use crate::config::Config;
-use crate::constants::{AXIS_PROPERTY, FACING_PROPERTY, ROTATION_PROPERTY};
 use crate::models::{Block, BlockType, Face, StateRotation};
 use crate::rendering::{self, Highlight, HighlightShape, Scene, SceneMesh, drawn_faces};
 use crate::textures::TextureLibrary;
@@ -19,6 +18,7 @@ use crate::transactions::{
     PlaceSquare, PushBlocks, RemoveBlock, RemoveCuboid, RemoveEllipsoid, RemoveOval, RemoveSquare,
 };
 use crate::ui::left_panel::Tool;
+use crate::variants_constants::{AXIS_PROPERTY, FACING_PROPERTY, ROTATION_PROPERTY};
 use crate::world::{BlockState, World};
 
 use raycast::FaceHit;

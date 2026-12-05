@@ -142,7 +142,7 @@ pub(super) fn rotation_yaw(properties: &BTreeMap<String, String>) -> f32 {
 /// wall-mounted signs and banners.
 pub(super) fn facing_yaw(properties: &BTreeMap<String, String>) -> f32 {
     match properties
-        .get(crate::constants::FACING_PROPERTY)
+        .get(crate::variants_constants::FACING_PROPERTY)
         .map(String::as_str)
     {
         Some("west") => -90.0,

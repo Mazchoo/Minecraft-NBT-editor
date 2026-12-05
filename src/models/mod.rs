@@ -10,6 +10,7 @@ pub mod end_portal;
 pub mod entity_model;
 pub mod has_fence_structure;
 pub mod has_stairs_structure;
+pub mod has_wall_structure;
 pub mod head;
 pub mod liquid;
 pub mod sign;
