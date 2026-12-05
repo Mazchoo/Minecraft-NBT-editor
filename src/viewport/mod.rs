@@ -16,7 +16,7 @@ use crate::rendering::{self, Highlight, HighlightShape, Scene, SceneMesh, drawn_
 use crate::textures::TextureLibrary;
 use crate::transactions::{
     ChangeVariant, History, PlaceBlock, PlaceBlockFacing, PlaceCuboid, PlaceEllipsoid, PlaceOval,
-    PlaceSquare, PushBlocks, RemoveBlock, RemoveOval, RemoveSquare,
+    PlaceSquare, PushBlocks, RemoveBlock, RemoveCuboid, RemoveEllipsoid, RemoveOval, RemoveSquare,
 };
 use crate::ui::left_panel::Tool;
 use crate::world::{BlockState, World};
@@ -37,10 +37,14 @@ pub struct Viewport {
     /// on, opposite the anchor in its layer, while the cuboid waits for its
     /// height.
     cube_base: Option<IVec3>,
-    /// The face the first right click of the Square or Oval tool landed on,
-    /// and which tool it was, while the rectangle of blocks to remove waits
-    /// for the second. The rectangle is in the layer of that face's cell.
+    /// The face the first right click of an area tool landed on, and which
+    /// tool it was, while the rectangle of blocks to remove waits for the
+    /// second. The rectangle is in the layer of that face's cell.
     delete_anchor: Option<(Tool, FaceHit)>,
+    /// The corner cell the second right click of the Cube or Ellipsoid tool
+    /// landed on, opposite the delete anchor in its layer, while the cuboid
+    /// of blocks to remove waits for its height.
+    delete_base: Option<IVec3>,
 }
 
 impl Viewport {
@@ -52,6 +56,7 @@ impl Viewport {
             square_anchor: None,
             cube_base: None,
             delete_anchor: None,
+            delete_base: None,
         }
     }
 
@@ -127,7 +132,8 @@ impl Viewport {
         if self.square_anchor.is_none() {
             self.cube_base = None;
         }
-        // The rectangle of blocks the Square or Oval tool would remove is
+        // The rectangle of blocks the Square or Oval tool would remove, and
+        // the cuboid of the Cube or Ellipsoid tool at either stage, is
         // dropped by Escape, a left click, or leaving the tool.
         let delete_cancelled = self.delete_anchor.is_some()
             && (response.clicked() || key_pressed(ui, egui::Key::Escape));
@@ -137,6 +143,9 @@ impl Viewport {
                 .is_some_and(|(started, _)| started != tool)
         {
             self.delete_anchor = None;
+        }
+        if self.delete_anchor.is_none() {
+            self.delete_base = None;
         }
         // A rectangle's second corner follows the cursor across the plane
         // of the first click's face, over blocks and empty space alike.
@@ -162,28 +171,39 @@ impl Viewport {
             }
         };
         // Once a cuboid has its base, its height follows the cursor along
-        // the line square to the base through its second corner, to either
-        // side of the base. These are its opposite corner cells.
+        // the line square to the base through its second corner `base`, to
+        // either side of the base. This is the cuboid's corner cell at that
+        // height. Layers are counted outwards from the anchor's, and `first`
+        // is the layer the base itself is in.
+        let far_corner = |anchor: FaceHit, base: IVec3, first: i32| {
+            let pos = pointer_pos(&response).filter(|pos| rect.contains(*pos))?;
+            let dir = self.camera.cursor_ray(cursor_ndc(rect, pos), aspect);
+            let corner = FaceHit {
+                cell: base,
+                face: anchor.face,
+            };
+            let layer = corner.layer_on_normal(self.camera.eye(), dir)?;
+            let reach = Config::MAX_SQUARE_SIDE - 1;
+            let layer = layer.clamp(first - reach, first + reach);
+            Some(base + anchor.face.offset() * layer)
+        };
+        // The opposite corner cells of the cuboid being filled.
         let cuboid = self
             .square_anchor
             .zip(self.cube_base)
             .zip(selected_state)
             .and_then(|(((_, anchor), base), state)| {
-                let pos = pointer_pos(&response).filter(|pos| rect.contains(*pos))?;
-                let dir = self.camera.cursor_ray(cursor_ndc(rect, pos), aspect);
-                let corner = FaceHit {
-                    cell: base,
-                    face: anchor.face,
-                };
-                let layer = corner.layer_on_normal(self.camera.eye(), dir)?;
-                let normal = anchor.face.offset();
                 let lift = lift(anchor, state);
                 // The base's own layer: 0 sunk into the ground, else 1.
-                let first = lift.dot(normal);
-                let reach = Config::MAX_SQUARE_SIDE - 1;
-                let layer = layer.clamp(first - reach, first + reach);
-                Some((anchor.cell + lift, base + normal * layer))
+                let first = lift.dot(anchor.face.offset());
+                Some((anchor.cell + lift, far_corner(anchor, base, first)?))
             });
+        // The opposite corner cells of the cuboid of blocks being removed,
+        // whose base is in the layer of the clicked block.
+        let delete_cuboid = self
+            .delete_anchor
+            .zip(self.delete_base)
+            .and_then(|((_, anchor), base)| Some((anchor.cell, far_corner(anchor, base, 0)?)));
         if tool.fills_area()
             && response.clicked()
             && !delete_cancelled
@@ -285,13 +305,35 @@ impl Viewport {
 
         let mut hit = hit;
         if response.secondary_clicked() && !square_cancelled {
-            if matches!(tool, Tool::Square | Tool::Oval) {
-                // Right click with the Square or Oval tool sets out a
-                // rectangle in the layer of the clicked block: the first
-                // click is one corner, the second the opposite one. The
-                // blocks in it, or in the oval inscribed in it, are removed.
+            if tool.fills_area() {
+                // Right click with an area tool sets out a rectangle in the
+                // layer of the clicked block: the first click is one corner,
+                // the second the opposite one. With the Square or Oval tool
+                // the blocks in it, or in the oval inscribed in it, are
+                // removed. With the Cube or Ellipsoid tool it is the base of
+                // a cuboid, and a third click removes the blocks in that, or
+                // in the ellipsoid inscribed in it.
                 match (self.delete_anchor, delete_corner) {
                     (None, _) => self.delete_anchor = hit.map(|hit| (tool, hit)),
+                    (Some(_), corner) if tool.fills_volume() => {
+                        match (self.delete_base, corner, delete_cuboid) {
+                            (None, Some(corner), _) => self.delete_base = Some(corner),
+                            (Some(_), _, Some((from, to))) => {
+                                if tool == Tool::Ellipsoid {
+                                    history.execute(world, RemoveEllipsoid::new(from, to));
+                                } else {
+                                    history.execute(world, RemoveCuboid::new(from, to));
+                                }
+                                self.delete_anchor = None;
+                                self.delete_base = None;
+                                hit = None;
+                                ui.ctx().request_repaint();
+                            }
+                            // The cursor gives no corner or height: keep
+                            // waiting.
+                            _ => {}
+                        }
+                    }
                     (Some((_, anchor)), Some(corner)) => {
                         if tool == Tool::Oval {
                             history.execute(world, RemoveOval::new(anchor.cell, corner));
@@ -330,36 +372,16 @@ impl Viewport {
                 // the cursor; until the cursor is on its plane it is one
                 // cell. A cuboid or ellipsoid with its base set shows as the
                 // whole shape it would fill, or as its base while it has no
-                // height. A rectangle or oval of blocks to remove shows the
-                // same way, on the faces of those blocks.
+                // height. A shape of blocks to remove shows the same way, on
+                // the faces of those blocks.
                 highlight: self
                     .delete_anchor
                     .map(|(_, anchor)| {
-                        let corner = delete_corner.unwrap_or(anchor.cell);
-                        (anchor, corner, area_shape(tool))
+                        set_out_shape(tool, anchor, delete_corner, self.delete_base, delete_cuboid)
                     })
-                    .or(self
-                        .square_anchor
-                        .map(|(_, anchor)| match (cuboid, self.cube_base) {
-                            (Some((from, to)), _) => {
-                                let from = FaceHit {
-                                    cell: from,
-                                    ..anchor
-                                };
-                                let shape = if tool == Tool::Ellipsoid {
-                                    HighlightShape::Ellipsoid
-                                } else {
-                                    HighlightShape::Box
-                                };
-                                (from, to, shape)
-                            }
-                            (None, Some(base)) => (anchor, base, area_shape(tool)),
-                            (None, None) => (
-                                anchor,
-                                square_corner.unwrap_or(anchor.cell),
-                                area_shape(tool),
-                            ),
-                        }))
+                    .or(self.square_anchor.map(|(_, anchor)| {
+                        set_out_shape(tool, anchor, square_corner, self.cube_base, cuboid)
+                    }))
                     .or(hit.map(|hit| (hit, hit.cell, area_shape(tool))))
                     .map(|(from, to, shape)| Highlight {
                         cell: from.cell,
@@ -414,6 +436,36 @@ fn area_shape(tool: Tool) -> HighlightShape {
         HighlightShape::Oval
     } else {
         HighlightShape::Rectangle
+    }
+}
+
+/// The overlay of the shape `tool` is setting out from `anchor`, as the face
+/// it starts on, its opposite corner cell and its shape. `corner` is the
+/// rectangle's second corner under the cursor, `base` that corner once
+/// clicked for a cuboid, and `cuboid` the cuboid's opposite corner cells
+/// once it has a height.
+fn set_out_shape(
+    tool: Tool,
+    anchor: FaceHit,
+    corner: Option<IVec3>,
+    base: Option<IVec3>,
+    cuboid: Option<(IVec3, IVec3)>,
+) -> (FaceHit, IVec3, HighlightShape) {
+    match (cuboid, base) {
+        (Some((from, to)), _) => {
+            let from = FaceHit {
+                cell: from,
+                ..anchor
+            };
+            let shape = if tool == Tool::Ellipsoid {
+                HighlightShape::Ellipsoid
+            } else {
+                HighlightShape::Box
+            };
+            (from, to, shape)
+        }
+        (None, Some(base)) => (anchor, base, area_shape(tool)),
+        (None, None) => (anchor, corner.unwrap_or(anchor.cell), area_shape(tool)),
     }
 }
 

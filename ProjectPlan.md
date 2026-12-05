@@ -411,6 +411,15 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
 *   **Right click** with Oval works as with Square, but the second right click removes every
     block in the oval inscribed in the rectangle, as one `RemoveOval`, and the highlight covers
     that oval.
+*   **Right click** with Cube sets out a rectangle with two right clicks as with Square, which
+    becomes the base of a cuboid of blocks to remove, in the layer of the clicked block. The
+    cuboid's height then follows the cursor as when placing, to either side of the base, and the
+    highlight covers every face of it in `Config::HIGHLIGHT_DELETE_COLOR`. A third right click
+    removes every block in it as one `RemoveCuboid`. Escape, a left click or changing tool drops
+    the cuboid at either stage.
+*   **Right click** with Ellipsoid works as with Cube, but the third right click removes every
+    block in the ellipsoid inscribed in the cuboid, as one `RemoveEllipsoid`, and the highlight
+    covers the oval inscribed in the base, then the outside of the ellipsoid.
 
 ### 6.2. Undo
 
@@ -427,6 +436,8 @@ Each edit is a `Transaction`. `History` applies it, keeps the last `Config::undo
 | `PlaceOval` | Place one block state in every empty cell of the oval inscribed in a box of cells | Remove each placed block whose cell still holds that state |
 | `RemoveSquare` | Remove the block in every occupied cell of a box of cells | Put each back, if its cell is still empty |
 | `RemoveOval` | Remove the block in every occupied cell of the oval inscribed in a box of cells | Put each back, if its cell is still empty |
+| `RemoveCuboid` | Remove the block in every occupied cell of a cuboid of cells | Put each back, if its cell is still empty |
+| `RemoveEllipsoid` | Remove the block in every occupied cell of the ellipsoid inscribed in a box of cells | Put each back, if its cell is still empty |
 | `RemoveBlock` | Remove the block in a cell | Put it back, if the cell is still empty |
 | `ChangeVariant` | Replace a block's properties with those of another variant (6.8) or of the turned state (6.6) | Restore the state, if the cell still holds the changed one |
 | `PushBlocks` | Move a block and the row behind it one cell away from the hit face | Move them back, if each still holds its pushed block and the emptied cell is still empty |

@@ -80,7 +80,9 @@ impl Config {
     pub const HIGHLIGHT_SQUARE_COLOR: [f32; 4] = [0.2, 0.9, 0.8, 0.45];
 
     /// RGBA colour of the overlay on the rectangle or oval of blocks a
-    /// second right click with the Square or Oval tool would remove.
+    /// second right click with the Square or Oval tool would remove, and on
+    /// the cuboid or ellipsoid a third right click with the Cube or
+    /// Ellipsoid tool would remove.
     pub const HIGHLIGHT_DELETE_COLOR: [f32; 4] = [1.0, 0.1, 0.1, 0.6];
 
     /// RGBA colour of the overlay on the face the Oval tool would start an
@@ -98,10 +100,9 @@ impl Config {
     pub const HIGHLIGHT_ELLIPSOID_COLOR: [f32; 4] = [0.95, 0.4, 0.85, 0.45];
 
     /// Longest side, in blocks, of a rectangle the Square tool fills or
-    /// clears, of the
-    /// rectangle around an oval the Oval tool fills, of a cuboid the Cube
-    /// tool fills, and of the cuboid around an ellipsoid the Ellipsoid tool
-    /// fills.
+    /// clears, of the rectangle around an oval the Oval tool fills or
+    /// clears, of a cuboid the Cube tool fills or clears, and of the cuboid
+    /// around an ellipsoid the Ellipsoid tool fills or clears.
     pub const MAX_SQUARE_SIDE: i32 = 128;
 
     /// Distance, in blocks, the placement overlay floats above the face it

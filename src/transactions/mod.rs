@@ -13,6 +13,8 @@ mod place_oval;
 mod place_square;
 mod push_blocks;
 mod remove_block;
+mod remove_cuboid;
+mod remove_ellipsoid;
 mod remove_oval;
 mod remove_square;
 
@@ -27,6 +29,8 @@ pub use place_oval::PlaceOval;
 pub use place_square::PlaceSquare;
 pub use push_blocks::PushBlocks;
 pub use remove_block::RemoveBlock;
+pub use remove_cuboid::RemoveCuboid;
+pub use remove_ellipsoid::RemoveEllipsoid;
 pub use remove_oval::RemoveOval;
 pub use remove_square::RemoveSquare;
 
