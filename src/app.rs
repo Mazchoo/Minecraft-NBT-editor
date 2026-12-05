@@ -442,8 +442,11 @@ impl App {
     /// P switches to the Place tool, E to the Extend tool, R to the Rotate
     /// tool, V to the Variant tool, T to the Push tool, F to the Flip tool,
     /// G to the Duplicate tool, H to the Square tool, J to the Oval tool,
-    /// K to the Cube tool and L to the Ellipsoid tool.
+    /// K to the Cube tool, L to the Ellipsoid tool and Y to the Select tool.
     fn handle_tool_shortcuts(&mut self, ui: &egui::Ui) {
+        if viewport::key_pressed(ui, egui::Key::Y) {
+            self.active_tool = Tool::Select;
+        }
         if viewport::key_pressed(ui, egui::Key::L) {
             self.active_tool = Tool::Ellipsoid;
         }

@@ -1,6 +1,7 @@
 pub mod camera;
 mod key_events;
 pub mod raycast;
+mod selection;
 
 use eframe::egui;
 use glam::{IVec3, Vec3};
@@ -12,10 +13,12 @@ use crate::block_models::ModelLibrary;
 use crate::config::Config;
 use crate::current_block::CurrentBlock;
 use crate::models::{Block, BlockType, Face, StateRotation};
-use crate::rendering::{self, Highlight, HighlightShape, Scene, SceneMesh, drawn_faces};
+use crate::rendering::{
+    self, Frames, Highlight, HighlightShape, Scene, SceneMesh, drawn_faces,
+};
 use crate::textures::TextureLibrary;
 use crate::transactions::{
-    ChangeVariant, History, PlaceBlock, PlaceCuboid, PlaceEllipsoid, PlaceOval,
+    ChangeVariant, History, PasteBlocks, PlaceBlock, PlaceCuboid, PlaceEllipsoid, PlaceOval,
     PlaceSquare, PushBlocks, RemoveBlock, RemoveCuboid, RemoveEllipsoid, RemoveOval, RemoveSquare,
 };
 use crate::ui::left_panel::Tool;
@@ -23,6 +26,7 @@ use crate::variants_constants::{AXIS_PROPERTY, FACING_PROPERTY, ROTATION_PROPERT
 use crate::world::{BlockState, World};
 
 use raycast::FaceHit;
+use selection::Selection;
 
 pub struct Viewport {
     camera: Camera,
@@ -49,6 +53,8 @@ pub struct Viewport {
     /// The size in cells of the shape an area tool is setting out, as the
     /// hotbar states it. `None` while no shape is being set out.
     shape_size: Option<String>,
+    /// The blocks selected with the Select tool, and the copy of them being pasted.
+    selection: Selection,
 }
 
 impl Viewport {
@@ -62,6 +68,7 @@ impl Viewport {
             delete_anchor: None,
             delete_base: None,
             shape_size: None,
+            selection: Selection::new(),
         }
     }
 
@@ -124,10 +131,67 @@ impl Viewport {
                 .view_face(target.face_centre(), target.face.offset().as_vec3());
         }
 
+        let hit = placement_hit(&self.camera, &response, rect, aspect, world);
+
+        // Ctrl+C copies the selected blocks and Ctrl+V starts positioning
+        // the copy: a left click pastes it against the face under the
+        // cursor, a right click or Escape drops it. Until then clicks do not
+        // reach the tool.
+        self.selection.prune(world);
+        let (copy, paste) = clipboard_commands(ui);
+        if copy {
+            let count = self.selection.copy(world);
+            if count > 0 {
+                // Ctrl+V reaches the editor only while the system clipboard
+                // holds text.
+                ui.ctx()
+                    .copy_text(format!("{count} blocks copied in the NBT editor"));
+            }
+        }
+        if paste {
+            self.selection.begin_paste();
+        }
+        let pasting = self.selection.is_pasting();
+        let clicked = response.clicked() && !pasting;
+        let secondary_clicked = response.secondary_clicked() && !pasting;
+        let escape = key_pressed(ui, egui::Key::Escape) && !pasting;
+        // A click with the Select tool selects the block under the cursor,
+        // or nothing when there is none; with Ctrl held it adds the block to
+        // the selection.
+        if tool == Tool::Select && clicked {
+            let block = hit
+                .map(|hit| hit.cell)
+                .filter(|cell| world.is_occupied(*cell));
+            self.selection
+                .pick(block, ui.input(|input| input.modifiers.command));
+        }
+        let paste_origin = hit.and_then(|hit| self.selection.paste_origin(hit));
+        if pasting {
+            if response.secondary_clicked() || key_pressed(ui, egui::Key::Escape) {
+                self.selection.end_paste();
+            } else if response.clicked()
+                && let Some(origin) = paste_origin
+            {
+                history.execute(world, PasteBlocks::new(self.selection.pasted_at(origin)));
+                self.selection.end_paste();
+            }
+        }
+        let mut frames = vec![Frames {
+            cells: self.selection.frames(),
+            offset: IVec3::ZERO,
+            color: Config::SELECTION_FRAME_COLOR,
+        }];
+        if let (Some(cells), Some(offset)) = (self.selection.paste_frames(), paste_origin) {
+            frames.push(Frames {
+                cells,
+                offset,
+                color: Config::PASTE_FRAME_COLOR,
+            });
+        }
+
         // The Rotate, Variant, Push, Flip and Duplicate tools act on blocks
         // only, so they ignore the ground.
-        let hit = placement_hit(&self.camera, &response, rect, aspect, world)
-            .filter(|hit| !tool.targets_blocks_only() || world.is_occupied(hit.cell));
+        let hit = hit.filter(|hit| !tool.targets_blocks_only() || world.is_occupied(hit.cell));
 
         // Q: return the camera to the view it starts with.
         if key_pressed(ui, egui::Key::Q) {
@@ -138,7 +202,7 @@ impl Viewport {
         // Cube or Ellipsoid tool at either stage, is dropped by Escape, a
         // right click, or leaving the tool.
         let square_cancelled = self.square_anchor.is_some()
-            && (response.secondary_clicked() || key_pressed(ui, egui::Key::Escape));
+            && (secondary_clicked || escape);
         if square_cancelled
             || self
                 .square_anchor
@@ -153,7 +217,7 @@ impl Viewport {
         // the cuboid of the Cube or Ellipsoid tool at either stage, is
         // dropped by Escape, a left click, or leaving the tool.
         let delete_cancelled = self.delete_anchor.is_some()
-            && (response.clicked() || key_pressed(ui, egui::Key::Escape));
+            && (clicked || escape);
         if delete_cancelled
             || self
                 .delete_anchor
@@ -222,7 +286,7 @@ impl Viewport {
                     Some((anchor.cell + delete_lift, far_corner(anchor, base, first)?))
                 });
         if tool.fills_area()
-            && response.clicked()
+            && clicked
             && !delete_cancelled
             && let Some(state) = current_block.state()
         {
@@ -258,7 +322,7 @@ impl Viewport {
                 // The cursor is off the rectangle's plane: keep waiting.
                 (Some(_), None) => {}
             }
-        } else if response.clicked()
+        } else if clicked
             && let Some(hit) = hit
         {
             // A block a tool derives and places, or changes, becomes the
@@ -266,7 +330,7 @@ impl Viewport {
             let mut placed = None;
             match (tool, current_block.state().cloned()) {
                 // Handled above.
-                (Tool::Square | Tool::Oval | Tool::Cube | Tool::Ellipsoid, _) => {}
+                (Tool::Square | Tool::Oval | Tool::Cube | Tool::Ellipsoid | Tool::Select, _) => {}
                 (Tool::Rotate, _) => {
                     let turned = world
                         .get(hit.cell)
@@ -350,7 +414,7 @@ impl Viewport {
         }
 
         let mut hit = hit;
-        if response.secondary_clicked() && !square_cancelled {
+        if secondary_clicked && !square_cancelled {
             if tool.fills_area() {
                 // Right click with an area tool sets out a rectangle in the
                 // layer of the clicked block: the first click is one corner,
@@ -437,9 +501,13 @@ impl Viewport {
                 // cell. A cuboid or ellipsoid with its base set shows as the
                 // whole shape it would fill, or as its base while it has no
                 // height. A shape of blocks to remove shows the same way, on
-                // the faces of those blocks.
+                // the faces of those blocks. A paste being positioned shows
+                // its frames alone.
                 highlight: set_out
-                    .or(hit.map(|hit| (hit, hit.cell, area_shape(tool))))
+                    .filter(|_| !pasting)
+                    .or(hit
+                        .filter(|_| !pasting)
+                        .map(|hit| (hit, hit.cell, area_shape(tool))))
                     .map(|(from, to, shape)| Highlight {
                         cell: from.cell,
                         to,
@@ -458,8 +526,10 @@ impl Viewport {
                             Tool::Push => Config::HIGHLIGHT_PUSH_COLOR,
                             Tool::Flip => Config::HIGHLIGHT_FLIP_COLOR,
                             Tool::Duplicate => Config::HIGHLIGHT_DUPLICATE_COLOR,
+                            Tool::Select => Config::HIGHLIGHT_SELECT_COLOR,
                         },
                     }),
+                frames,
             },
         );
     }
@@ -484,6 +554,22 @@ pub fn key_pressed(ui: &egui::Ui, key: egui::Key) -> bool {
                 } if *pressed_key == key
             )
         })
+    })
+}
+
+/// Whether Ctrl+C and Ctrl+V were pressed this frame. egui reports them as
+/// copy and paste events, not as keys. Both are left to a text field that has
+/// keyboard focus.
+fn clipboard_commands(ui: &egui::Ui) -> (bool, bool) {
+    if ui.ctx().egui_wants_keyboard_input() {
+        return (false, false);
+    }
+    ui.input(|input| {
+        let any = |wanted: fn(&egui::Event) -> bool| input.events.iter().any(wanted);
+        (
+            any(|event| matches!(event, egui::Event::Copy)),
+            any(|event| matches!(event, egui::Event::Paste(_))),
+        )
     })
 }
 

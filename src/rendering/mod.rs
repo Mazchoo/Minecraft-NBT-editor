@@ -5,6 +5,7 @@
 mod block_mesh;
 mod blocks;
 mod common;
+mod frames;
 mod grid;
 mod grid_mesh;
 mod highlight;
@@ -18,6 +19,7 @@ use crate::textures::TextureLibrary;
 use crate::world::GridBounds;
 
 pub use block_mesh::{BlockMesh, BlockVertex, drawn_faces};
+pub use frames::Frames;
 pub use highlight::{Highlight, HighlightShape};
 pub use scene_mesh::{MeshUpdates, SceneMesh};
 
@@ -30,6 +32,8 @@ pub struct Scene {
     pub grid_bounds: GridBounds,
     /// Block face to overlay as the placement target.
     pub highlight: Option<Highlight>,
+    /// Cells to draw a wire frame around.
+    pub frames: Vec<Frames>,
 }
 
 /// Creates the GPU resources once at startup.
@@ -41,16 +45,18 @@ pub fn init(cc: &eframe::CreationContext<'_>, textures: &TextureLibrary) {
     grid::GridRenderer::init(render_state);
     blocks::BlockRenderer::init(render_state, textures);
     highlight::HighlightRenderer::init(render_state);
+    frames::FrameRenderer::init(render_state);
 }
 
 /// Queues the scene for drawing into `rect`: blocks, then the reference grid,
-/// then the placement highlight.
+/// then the frames, then the placement highlight.
 pub fn paint(painter: &egui::Painter, rect: egui::Rect, scene: Scene) {
     let Scene {
         view_proj,
         mesh_updates,
         grid_bounds,
         highlight,
+        frames,
     } = scene;
     painter.add(Callback::new_paint_callback(
         rect,
@@ -65,6 +71,10 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, scene: Scene) {
             view_proj,
             bounds: grid_bounds,
         },
+    ));
+    painter.add(Callback::new_paint_callback(
+        rect,
+        frames::FrameCallback { frames },
     ));
     painter.add(Callback::new_paint_callback(
         rect,

@@ -139,6 +139,15 @@ impl GridRenderer {
     }
 }
 
+impl GridRenderer {
+    /// Sets the line pipeline and the camera matrix the grid was last drawn
+    /// with, for other lines drawn after it in the same pass.
+    pub(super) fn bind(&self, render_pass: &mut wgpu::RenderPass<'static>) {
+        render_pass.set_pipeline(&self.pipeline);
+        render_pass.set_bind_group(0, &self.bind_group, &[]);
+    }
+}
+
 /// Per-frame paint callback carrying the camera matrix and the area to cover.
 pub struct GridCallback {
     pub view_proj: Mat4,

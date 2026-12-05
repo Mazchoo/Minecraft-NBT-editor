@@ -5,6 +5,7 @@
 //! ones so they can be undone in reverse order.
 
 mod change_variant;
+mod paste_blocks;
 mod place_block;
 mod place_cuboid;
 mod place_ellipsoid;
@@ -20,6 +21,7 @@ mod remove_square;
 use std::collections::VecDeque;
 
 pub use change_variant::ChangeVariant;
+pub use paste_blocks::PasteBlocks;
 pub use place_block::PlaceBlock;
 pub use place_cuboid::PlaceCuboid;
 pub use place_ellipsoid::PlaceEllipsoid;

@@ -100,6 +100,22 @@ impl Config {
     /// third click would fill.
     pub const HIGHLIGHT_ELLIPSOID_COLOR: [f32; 4] = [0.95, 0.4, 0.85, 0.45];
 
+    /// RGBA colour of the overlay on the block a click with the Select tool
+    /// would select.
+    pub const HIGHLIGHT_SELECT_COLOR: [f32; 4] = [1.0, 0.85, 0.1, 0.3];
+
+    /// RGBA colour of the frames around the blocks selected with the Select
+    /// tool.
+    pub const SELECTION_FRAME_COLOR: [f32; 4] = [1.0, 0.85, 0.1, 1.0];
+
+    /// RGBA colour of the frames around the cells a paste would put its
+    /// blocks in.
+    pub const PASTE_FRAME_COLOR: [f32; 4] = [0.3, 1.0, 0.95, 1.0];
+
+    /// Distance, in blocks, a frame stands off the cell it is around, so it
+    /// does not fight the block's edges over the depth buffer.
+    pub const FRAME_OUTSET: f32 = 0.01;
+
     /// Longest side, in blocks, of a rectangle the Square tool fills or
     /// clears, of the rectangle around an oval the Oval tool fills or
     /// clears, of a cuboid the Cube tool fills or clears, and of the cuboid

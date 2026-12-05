@@ -30,10 +30,12 @@ pub enum Tool {
     /// Fills an ellipsoid with the current block: set out like
     /// [`Tool::Cube`], it is the ellipsoid inscribed in that cuboid.
     Ellipsoid,
+    /// Selects the clicked block; with Ctrl held, adds it to the selection.
+    Select,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 11] = [
+    pub const ALL: [Tool; 12] = [
         Tool::Place,
         Tool::Extend,
         Tool::Rotate,
@@ -45,6 +47,7 @@ impl Tool {
         Tool::Oval,
         Tool::Cube,
         Tool::Ellipsoid,
+        Tool::Select,
     ];
 
     pub fn name(self) -> &'static str {
@@ -60,6 +63,7 @@ impl Tool {
             Tool::Oval => "Oval",
             Tool::Cube => "Cube",
             Tool::Ellipsoid => "Ellipsoid",
+            Tool::Select => "Select",
         }
     }
 
@@ -77,6 +81,7 @@ impl Tool {
             Tool::Oval => "J",
             Tool::Cube => "K",
             Tool::Ellipsoid => "L",
+            Tool::Select => "Y",
         }
     }
 
@@ -103,7 +108,12 @@ impl Tool {
     pub fn targets_blocks_only(self) -> bool {
         matches!(
             self,
-            Tool::Rotate | Tool::Variant | Tool::Push | Tool::Flip | Tool::Duplicate
+            Tool::Rotate
+                | Tool::Variant
+                | Tool::Push
+                | Tool::Flip
+                | Tool::Duplicate
+                | Tool::Select
         )
     }
 }
