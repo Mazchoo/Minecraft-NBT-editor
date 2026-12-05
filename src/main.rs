@@ -5,6 +5,7 @@ mod block_models;
 mod cache_bundle;
 mod config;
 mod constants;
+mod current_block;
 mod custom_block_keys;
 mod export;
 mod import;

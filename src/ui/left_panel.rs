@@ -2,8 +2,7 @@ use eframe::egui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
-    /// Places the selected block against the hit face, oriented to it when
-    /// one of its variants can be.
+    /// Places the current block, as it is, against the hit face.
     Place,
     /// Places like [`Tool::Place`], with `facing` set to the hit face.
     Extend,
@@ -19,16 +18,16 @@ pub enum Tool {
     Flip,
     /// Copies the clicked block into the cell outside the hit face.
     Duplicate,
-    /// Fills a flat rectangle with the selected block: one click sets a
+    /// Fills a flat rectangle with the current block: one click sets a
     /// corner, a second sets the opposite corner and places it.
     Square,
-    /// Fills a flat oval with the selected block: set out like
+    /// Fills a flat oval with the current block: set out like
     /// [`Tool::Square`], it is the oval inscribed in that rectangle.
     Oval,
-    /// Fills a cuboid with the selected block: two clicks set out its base
+    /// Fills a cuboid with the current block: two clicks set out its base
     /// like [`Tool::Square`], a third sets its height and places it.
     Cube,
-    /// Fills an ellipsoid with the selected block: set out like
+    /// Fills an ellipsoid with the current block: set out like
     /// [`Tool::Cube`], it is the ellipsoid inscribed in that cuboid.
     Ellipsoid,
 }

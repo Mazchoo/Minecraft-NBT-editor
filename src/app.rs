@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak, mpsc};
@@ -10,7 +9,8 @@ use image::RgbaImage;
 use crate::block_models::{ModelFiles, ModelLibrary};
 use crate::cache_bundle;
 use crate::config::{CONFIG, Config};
-use crate::constants::HOTBAR_LABEL_WIDTH_FRACTION;
+use crate::current_block::{CurrentBlock, variant_label};
+use crate::constants::{HOTBAR_ICON_SIZE, HOTBAR_LABEL_WIDTH_FRACTION};
 use crate::export;
 use crate::import::jar::{ImportedAssets, JarError, import_from_jar};
 use crate::import::nbt::{self, Imported, StructureError};
@@ -22,7 +22,7 @@ use crate::ui::left_panel::{self, Tool};
 use crate::ui::ribbon;
 use crate::ui::right_panel;
 use crate::viewport::{self, Viewport};
-use crate::world::{BlockState, World};
+use crate::world::World;
 
 struct PendingJarImport {
     path: PathBuf,
@@ -43,14 +43,8 @@ enum Preloaded {
 pub struct App {
     active_tool: Tool,
     search_text: String,
-    selected_block: Option<String>,
-    /// Every state of [`Self::selected_block`], and the one a click places.
-    variants: Vec<BTreeMap<String, String>>,
-    variant_index: usize,
-    /// The block `variants` was listed for. `None` forces a new listing.
-    variants_block: Option<String>,
-    /// Tab presses not yet applied: +1 each, -1 with Shift.
-    variant_steps: i32,
+    /// The last block placed, which the placing tools place again.
+    current_block: CurrentBlock,
     viewport: Viewport,
     world: World,
     /// The structure file `world` was imported from, which an export starts
@@ -121,11 +115,7 @@ impl App {
         let mut app = Self {
             active_tool: Tool::Place,
             search_text: String::new(),
-            selected_block: None,
-            variants: Vec::new(),
-            variant_index: 0,
-            variants_block: None,
-            variant_steps: 0,
+            current_block: CurrentBlock::new(),
             viewport: Viewport::new(),
             world: World::new(),
             source: None,
@@ -251,7 +241,7 @@ impl App {
                         self.textures.apply_import(imported.textures);
                         self.models
                             .apply_import(imported.models, imported.definitions);
-                        self.prune_selected_block();
+                        self.current_block.caches_changed(&self.models);
                         self.world.mark_dirty();
                         self.start_preload();
                     }
@@ -270,53 +260,10 @@ impl App {
         }
         if self.models.reload_if_changed() {
             log::info!("reloaded {} models from cache manifest", self.models.len());
-            self.prune_selected_block();
+            self.current_block.caches_changed(&self.models);
             self.world.mark_dirty();
             self.start_preload();
         }
-    }
-
-    /// Drops a selection the reloaded caches no longer list, and lists the
-    /// variants again in case they changed.
-    fn prune_selected_block(&mut self) {
-        if let Some(selected) = &self.selected_block
-            && !self.models.has_block(selected)
-        {
-            self.selected_block = None;
-        }
-        self.variants_block = None;
-    }
-
-    /// Lists the variants of a newly selected block, then applies pending
-    /// Tab presses, wrapping at either end.
-    fn update_variant(&mut self) {
-        if self.variants_block != self.selected_block {
-            (self.variants, self.variant_index) = match &self.selected_block {
-                Some(block) => self.models.variants(block),
-                None => (Vec::new(), 0),
-            };
-            self.variants_block = self.selected_block.clone();
-        }
-        let steps = std::mem::take(&mut self.variant_steps);
-        if !self.variants.is_empty() {
-            let count = self.variants.len() as i64;
-            self.variant_index =
-                (self.variant_index as i64 + steps as i64).rem_euclid(count) as usize;
-        }
-    }
-
-    /// Variant `offset` steps from the current one, wrapping.
-    fn variant_at(&self, offset: i64) -> Option<&BTreeMap<String, String>> {
-        let count = self.variants.len() as i64;
-        (count > 0).then(|| {
-            &self.variants[(self.variant_index as i64 + offset).rem_euclid(count) as usize]
-        })
-    }
-
-    /// The block state a click places: the selected block in its current variant.
-    fn selected_state(&self) -> Option<BlockState> {
-        let block = self.selected_block.as_deref()?;
-        Some(BlockState::new(block, self.variant_at(0)?.clone()))
     }
 
     fn start_jar_import(&mut self, path: PathBuf) {
@@ -542,18 +489,6 @@ fn log_model_export(result: std::io::Result<usize>, path: &Path) {
     }
 }
 
-/// How a variant is shown in the hotbar: `axis=x, half=top`.
-fn variant_label(properties: &BTreeMap<String, String>) -> String {
-    if properties.is_empty() {
-        return "default".to_owned();
-    }
-    properties
-        .iter()
-        .map(|(name, value)| format!("{name}={value}"))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 /// A single-line label cut off with an ellipsis at `max_width`. Hovering a
 /// cut-off label shows its full text.
 fn truncated_label(ui: &mut egui::Ui, text: String, max_width: f32) {
@@ -578,7 +513,8 @@ impl eframe::App for App {
                 ..
             } => {
                 if *pressed {
-                    self.variant_steps += if modifiers.shift { -1 } else { 1 };
+                    self.current_block
+                        .step_variant(if modifiers.shift { -1 } else { 1 });
                 }
                 false
             }
@@ -634,34 +570,42 @@ impl eframe::App for App {
                 right_panel::show(
                     ui,
                     &mut self.search_text,
-                    &mut self.selected_block,
+                    self.current_block.picked_mut(),
                     self.models.block_names(),
                 );
             });
-        self.update_variant();
-        let selected_state = self.selected_state();
+        self.current_block.update(&self.models);
 
         egui::Panel::bottom("hotbar").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(format!("Tool: {}", self.active_tool.name()));
-                ui.separator();
-                let block_text = match (&self.selected_block, self.variant_at(0)) {
-                    (Some(block), Some(variant)) if self.variants.len() > 1 => format!(
-                        "Block: {block} ({}/{}) [{}]",
-                        self.variant_index + 1,
-                        self.variants.len(),
-                        variant_label(variant)
-                    ),
-                    (Some(block), _) => format!("Block: {block}"),
-                    (None, _) => "Block: none".to_owned(),
+                // The current block is at the left end: its icon, then its
+                // name, variant and rotation.
+                let icon = self
+                    .current_block
+                    .icon(ui.ctx(), &self.models, &self.textures)
+                    .map(|icon| icon.id());
+                if let Some(icon) = icon {
+                    ui.add(egui::Image::new((icon, egui::Vec2::splat(HOTBAR_ICON_SIZE))));
+                }
+                let block_text = self.current_block.label();
+                let tool_text = format!("Tool: {}", self.active_tool.name());
+                // The size of the shape an area tool is setting out, stated
+                // after the tool.
+                let size_text = self.viewport.shape_size().map(|size| format!("Size: {size}"));
+                let show_size = |ui: &mut egui::Ui| {
+                    ui.separator();
+                    ui.label(&tool_text);
+                    if let Some(text) = &size_text {
+                        ui.separator();
+                        ui.label(text);
+                    }
                 };
-                if self.variants.len() > 1
-                    && let (Some(previous), Some(next)) = (self.variant_at(-1), self.variant_at(1))
-                {
+                if let Some((previous, next)) = self.current_block.neighbours() {
                     // Each label takes at most a share of the space left, so
                     // the three always fit however long the variants are.
                     let share = ui.available_width() * HOTBAR_LABEL_WIDTH_FRACTION;
                     truncated_label(ui, block_text, share);
+                    show_size(ui);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let share = ui.available_width() * HOTBAR_LABEL_WIDTH_FRACTION;
                         truncated_label(ui, format!("Tab: {}", variant_label(next)), share);
@@ -674,8 +618,10 @@ impl eframe::App for App {
                         );
                     });
                 } else {
-                    let rest = ui.available_width();
-                    truncated_label(ui, block_text, rest);
+                    // The tool and the size keep room after the block.
+                    let width = ui.available_width() * HOTBAR_LABEL_WIDTH_FRACTION;
+                    truncated_label(ui, block_text, width);
+                    show_size(ui);
                 }
             });
         });
@@ -689,7 +635,7 @@ impl eframe::App for App {
                     &mut self.world,
                     &mut self.history,
                     self.active_tool,
-                    selected_state.as_ref(),
+                    &mut self.current_block,
                     &self.models,
                     &self.textures,
                 );

@@ -34,6 +34,9 @@ pub const BLOCKSTATES_MANIFEST_FILE: &str = "_blockstates.cache.json";
 /// off, leaving room for the labels after it.
 pub const HOTBAR_LABEL_WIDTH_FRACTION: f32 = 0.5;
 
+/// Side length, in points, of the current block's icon in the hotbar.
+pub const HOTBAR_ICON_SIZE: f32 = 24.0;
+
 /// Side length, in texels, of the layout chest atlases are drawn on. A larger
 /// atlas is the same layout scaled up.
 pub const CHEST_ATLAS_SIZE: u32 = 64;

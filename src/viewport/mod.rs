@@ -10,6 +10,7 @@ use key_events::{cursor_ndc, handle_input};
 
 use crate::block_models::ModelLibrary;
 use crate::config::Config;
+use crate::current_block::CurrentBlock;
 use crate::models::{Block, BlockType, Face, StateRotation};
 use crate::rendering::{self, Highlight, HighlightShape, Scene, SceneMesh, drawn_faces};
 use crate::textures::TextureLibrary;
@@ -45,6 +46,9 @@ pub struct Viewport {
     /// landed on, opposite the delete anchor in its layer, while the cuboid
     /// of blocks to remove waits for its height.
     delete_base: Option<IVec3>,
+    /// The size in cells of the shape an area tool is setting out, as the
+    /// hotbar states it. `None` while no shape is being set out.
+    shape_size: Option<String>,
 }
 
 impl Viewport {
@@ -57,7 +61,15 @@ impl Viewport {
             cube_base: None,
             delete_anchor: None,
             delete_base: None,
+            shape_size: None,
         }
+    }
+
+    /// The size in cells of the shape an area tool is setting out to place
+    /// or remove, such as `X 5 × Z 3`. `None` while no shape is being set
+    /// out.
+    pub fn shape_size(&self) -> Option<&str> {
+        self.shape_size.as_deref()
     }
 
     /// Points the camera at everything in `world`. Does nothing when it is
@@ -81,7 +93,7 @@ impl Viewport {
         world: &mut World,
         history: &mut History,
         tool: Tool,
-        selected_state: Option<&BlockState>,
+        current_block: &mut CurrentBlock,
         models: &ModelLibrary,
         textures: &TextureLibrary,
     ) {
@@ -212,7 +224,7 @@ impl Viewport {
         if tool.fills_area()
             && response.clicked()
             && !delete_cancelled
-            && let Some(state) = selected_state
+            && let Some(state) = current_block.state()
         {
             match (self.square_anchor, square_corner) {
                 (None, _) => self.square_anchor = hit.map(|hit| (tool, hit)),
@@ -249,15 +261,23 @@ impl Viewport {
         } else if response.clicked()
             && let Some(hit) = hit
         {
-            match (tool, selected_state.cloned()) {
+            // A block a tool derives and places, or changes, becomes the
+            // current block.
+            let mut placed = None;
+            match (tool, current_block.state().cloned()) {
                 // Handled above.
                 (Tool::Square | Tool::Oval | Tool::Cube | Tool::Ellipsoid, _) => {}
                 (Tool::Rotate, _) => {
                     let turned = world
                         .get(hit.cell)
                         .and_then(|state| rotated(state, hit.face, models));
-                    if let Some(turned) = turned {
-                        history.execute(world, ChangeVariant::new(hit.cell, turned.properties));
+                    if let Some(turned) = turned
+                        && history.execute(
+                            world,
+                            ChangeVariant::new(hit.cell, turned.properties.clone()),
+                        )
+                    {
+                        placed = Some(turned);
                     }
                 }
                 (Tool::Push, _) => {
@@ -269,35 +289,63 @@ impl Viewport {
                     // copied unchanged.
                     if let Some(state) = world.get(hit.cell).cloned() {
                         let mirrored = state.flipped(hit.face).unwrap_or(state);
-                        history.execute(world, PlaceBlock::new(hit.placement_cell(), mirrored));
+                        let cell = hit.placement_cell();
+                        if history.execute(world, PlaceBlock::new(cell, mirrored.clone())) {
+                            placed = Some(mirrored);
+                        }
                     }
                 }
                 (Tool::Duplicate, _) => {
                     if let Some(state) = world.get(hit.cell).cloned() {
-                        history.execute(world, PlaceBlock::new(hit.placement_cell(), state));
+                        let cell = hit.placement_cell();
+                        if history.execute(world, PlaceBlock::new(cell, state.clone())) {
+                            placed = Some(state);
+                        }
                     }
                 }
                 (Tool::Variant, _) => {
-                    let next = world
-                        .get(hit.cell)
-                        .and_then(|state| models.next_variant(&state.name, &state.properties));
-                    if let Some(properties) = next {
-                        history.execute(world, ChangeVariant::new(hit.cell, properties));
+                    let next = world.get(hit.cell).and_then(|state| {
+                        let properties = models.next_variant(&state.name, &state.properties)?;
+                        Some(BlockState {
+                            name: state.name.clone(),
+                            properties,
+                        })
+                    });
+                    if let Some(next) = next
+                        && history
+                            .execute(world, ChangeVariant::new(hit.cell, next.properties.clone()))
+                    {
+                        placed = Some(next);
                     }
                 }
                 (Tool::Place, Some(state)) => {
                     history.execute(world, PlaceBlock::new(hit.placement_cell(), state));
                 }
-                (Tool::Extend, Some(state)) => {
+                (Tool::Extend, Some(_)) => {
+                    // Shaped and turned from the variant chosen with Tab,
+                    // not from the last block placed, so the bottom always
+                    // goes to the hit face.
+                    let Some(state) = current_block.chosen_state() else {
+                        return;
+                    };
                     let cell = hit.placement_cell();
                     // Without a pointer position the part is the middle one.
                     let part = response.interact_pointer_pos().map_or(IVec3::ZERO, |pos| {
                         hit.placement_part(hit_point(&self.camera, pos, rect, aspect, hit))
                     });
                     let state = resting_on(&state, hit.face, part, models);
-                    history.execute(world, PlaceBlock::new(cell, state));
+                    if history.execute(world, PlaceBlock::new(cell, state.clone())) {
+                        placed = Some(state);
+                    }
                 }
                 (Tool::Place | Tool::Extend, None) => {}
+            }
+            if let Some(state) = placed
+                && current_block.placed(&state, models)
+            {
+                // The hotbar is laid out before the viewport, so it shows
+                // the new current block on the next frame.
+                ui.ctx().request_repaint();
             }
         }
 
@@ -360,6 +408,23 @@ impl Viewport {
 
         self.scene_mesh.update(world, models, textures);
 
+        // The shape being set out, to remove blocks or else to place them.
+        let set_out = self
+            .delete_anchor
+            .map(|(_, anchor)| {
+                set_out_shape(tool, anchor, delete_corner, self.delete_base, delete_cuboid)
+            })
+            .or(self.square_anchor.map(|(_, anchor)| {
+                set_out_shape(tool, anchor, square_corner, self.cube_base, cuboid)
+            }));
+        let shape_size = set_out.map(|(from, to, _)| size_label(tool, from, to));
+        if shape_size != self.shape_size {
+            self.shape_size = shape_size;
+            // The hotbar is laid out before the viewport, so it shows the
+            // new size on the next frame.
+            ui.ctx().request_repaint();
+        }
+
         rendering::paint(
             ui.painter(),
             rect,
@@ -373,14 +438,7 @@ impl Viewport {
                 // whole shape it would fill, or as its base while it has no
                 // height. A shape of blocks to remove shows the same way, on
                 // the faces of those blocks.
-                highlight: self
-                    .delete_anchor
-                    .map(|(_, anchor)| {
-                        set_out_shape(tool, anchor, delete_corner, self.delete_base, delete_cuboid)
-                    })
-                    .or(self.square_anchor.map(|(_, anchor)| {
-                        set_out_shape(tool, anchor, square_corner, self.cube_base, cuboid)
-                    }))
+                highlight: set_out
                     .or(hit.map(|hit| (hit, hit.cell, area_shape(tool))))
                     .map(|(from, to, shape)| Highlight {
                         cell: from.cell,
@@ -466,6 +524,20 @@ fn set_out_shape(
         (None, Some(base)) => (anchor, base, area_shape(tool)),
         (None, None) => (anchor, corner.unwrap_or(anchor.cell), area_shape(tool)),
     }
+}
+
+/// The size in cells of the shape `tool` is setting out between the cell of
+/// `from` and the cell `to`, one count for each axis it spans: `X 5 × Z 3`
+/// for a flat shape on the ground, `X 5 × Y 2 × Z 3` for one with a height.
+/// A flat shape leaves out the axis square to the face it lies on.
+fn size_label(tool: Tool, from: FaceHit, to: IVec3) -> String {
+    let size = (to - from.cell).abs() + IVec3::ONE;
+    let normal = from.face.offset();
+    (0..3)
+        .filter(|axis| tool.fills_volume() || normal[*axis] == 0)
+        .map(|axis| format!("{} {}", ["X", "Y", "Z"][axis], size[axis]))
+        .collect::<Vec<_>>()
+        .join(" × ")
 }
 
 /// The block `state` is drawn as.

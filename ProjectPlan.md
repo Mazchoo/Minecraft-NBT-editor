@@ -369,10 +369,11 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
 
 *   **P** switches to the Place tool, **E** to the Extend tool, **R** to the Rotate tool, **V**
     to the Variant tool, **T** to the Push tool, **F** to the Flip tool, **G** to the Duplicate
-    tool, **H** to the Square tool, **J** to the Oval tool, **K** to the Cube tool and **L** to the Ellipsoid tool. The hotbar shows the active tool at its left end. The keys are ignored while a text field
+    tool, **H** to the Square tool, **J** to the Oval tool, **K** to the Cube tool and **L** to the Ellipsoid tool. The hotbar shows the active tool after the current block (6.5). The keys are ignored while a text field
     has keyboard focus.
-*   **Click** with Place or Extend places the selected block in the empty cell outside the
-    highlighted face: in its current variant (6.5). The Extend tool always rests the bottom of
+*   **Click** with Place or Extend places a block in the empty cell outside the highlighted
+    face. Place places the current block (6.5) exactly as it is, variant and rotation included.
+    Extend starts from the picked block in the variant chosen with Tab. The Extend tool always rests the bottom of
     the block on the hit face. The block is stood upright when it has a state for that (`axis=y`,
     or else `facing=up`), then turned as the Rotate tool turns it (6.6): not at all on top of a
     block, a quarter turn against a side, a half turn under one. A state that draws the turned
@@ -411,7 +412,7 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
 *   **Click** with Square sets the first corner of a rectangle on the highlighted face. The
     rectangle lies in that face's plane; its opposite corner follows the cursor across the plane,
     over blocks and empty space alike, and the highlight covers the whole rectangle, at most
-    `Config::MAX_SQUARE_SIDE` blocks a side. A second click fills it with the selected block as
+    `Config::MAX_SQUARE_SIDE` blocks a side. A second click fills it with the current block as
     one `PlaceSquare`, in the cells outside the face, as with Place. Occupied cells are kept.
     Escape, a right click or changing tool drops the rectangle instead.
 *   **Click** with Oval works as with Square, but the second click fills the oval inscribed in
@@ -422,7 +423,7 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
     base of a cuboid instead of being filled. The cuboid's height then follows the cursor along
     the line square to the base through its second corner, to either side of the base, at most
     `Config::MAX_SQUARE_SIDE` blocks, and the highlight covers every face of the cuboid. A third
-    click fills it with the selected block as one `PlaceCuboid`. Escape, a right click or
+    click fills it with the current block as one `PlaceCuboid`. Escape, a right click or
     changing tool drops the cuboid at either stage.
 *   **Click** with Ellipsoid works as with Cube, but the third click fills the ellipsoid inscribed
     in the cuboid, as one `PlaceEllipsoid`. The highlight covers the oval inscribed in the base
@@ -521,9 +522,21 @@ not moved.
     states, default value first: beds list `part=foot` and `part=head`.
 *   **Tab** moves to the next variant and **Shift+Tab** to the previous, wrapping. Both are
     ignored while a text field has keyboard focus.
-*   The hotbar shows the block, the current variant and its position (`3/40`) on the left, and
-    the previous and next variants on the right.
-*   A click places `BlockState { name, properties }` with the current variant's properties.
+*   The **current block** (`current_block.rs`) is the last block placed, with its variant and
+    its rotation. The Place, Square, Oval, Cube and Ellipsoid tools always place it exactly as
+    it is. Picking a block in the block picker, or changing its variant with Tab, makes that
+    block the current one, without a rotation. A block placed by Extend, Flip or Duplicate,
+    or changed by Rotate or Variant, becomes the current one as it then is; one of another block also picks that block in the
+    block picker, when the picker lists it. Push and undo leave it alone.
+*   Extend does not start from the current block but from the picked block in the variant
+    chosen with Tab, so that the bottom of the block always goes to the hit face.
+*   The hotbar shows the current block at its left end: an icon,
+    `HOTBAR_ICON_SIZE` points a side, with the texture of one of the block's sides (north
+    first, the top last, in the block's tint, the first frame of an animated texture), then its
+    name, its variant and its rotation: `oak_stairs (3/40) [facing=east, half=bottom, ...],
+    rotation: none`. The position (`3/40`) is shown while the variant is the one chosen with
+    Tab. A rotation is stated as where the block's top and north side point: `top to east,
+    north to down`. The previous and next variants are on the right.
 
 ### 6.6. Rotation
 

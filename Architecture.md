@@ -142,9 +142,13 @@ graph TD
 
 - **`main.rs`** configures `eframe::NativeOptions` to use the `wgpu` renderer and
   starts the app.
-- **`app.rs`** owns all editor state (active tool, block search text, selected block,
+- **`app.rs`** owns all editor state (active tool, block search text, current block,
   camera) and lays out the panels each frame. Panels receive `&mut` slices of that
   state; there is no global state.
+- **`current_block.rs`** holds the current block: the last block placed, with its
+  variant and rotation, which the Place, Square, Oval, Cube and Ellipsoid tools place
+  again. It also holds the block picked in the right sidebar with its variants, and
+  makes the icon and label the hotbar shows at its left end.
 - **`viewport/mod.rs`** allocates the central panel rect, feeds input (scroll,
   cursor position, WASD key state, delta-time) to the camera, then submits an
   `egui_wgpu::Callback` carrying the view-projection matrix.
