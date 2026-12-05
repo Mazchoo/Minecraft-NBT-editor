@@ -307,6 +307,16 @@ impl App {
         }
     }
 
+    /// Empties the world. The imported file and the undo history belong to
+    /// the old world and are dropped, so the next export starts from an empty
+    /// structure. The camera stays where it is.
+    fn clear_design(&mut self) {
+        log::info!("cleared {} blocks", self.world.blocks().count());
+        self.world = World::new();
+        self.source = None;
+        self.history.clear();
+    }
+
     /// Writes the world to `path` as a structure file.
     fn export_nbt(&self, path: &Path) {
         match export::nbt::save(&self.world, self.source.as_ref(), path) {
@@ -454,12 +464,14 @@ impl eframe::App for App {
         };
 
         egui::Panel::top("ribbon").resizable(false).show(ui, |ui| {
-            match ribbon::show(ui, busy, self.models.needs_reimport()) {
+            let design_empty = self.world.blocks().next().is_none();
+            match ribbon::show(ui, busy, self.models.needs_reimport(), design_empty) {
                 Some(ribbon::Action::SetJar(path)) => self.start_jar_import(path),
                 Some(ribbon::Action::ImportNbt(path)) => self.start_nbt_import(path),
                 Some(ribbon::Action::ExportNbt(path)) => self.export_nbt(&path),
                 Some(ribbon::Action::ExportObj(path)) => self.export_obj(&path),
                 Some(ribbon::Action::ExportGlb(path)) => self.export_glb(&path),
+                Some(ribbon::Action::ClearDesign) => self.clear_design(),
                 None => return,
             }
             ui.ctx().request_repaint();

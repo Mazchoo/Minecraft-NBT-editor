@@ -11,6 +11,8 @@ pub enum Action {
     ExportNbt(PathBuf),
     ExportObj(PathBuf),
     ExportGlb(PathBuf),
+    /// Confirmed by the user: empty the world.
+    ClearDesign,
 }
 
 /// Imports running in the background. Each disables its own menu entry and
@@ -22,7 +24,14 @@ pub struct Busy {
 }
 
 /// `needs_reimport` shows a notice that the cached jar data is out of date.
-pub fn show(ui: &mut egui::Ui, busy: Busy, needs_reimport: bool) -> Option<Action> {
+/// `design_empty` lets Clear Design skip its confirmation: there are no blocks
+/// to lose.
+pub fn show(
+    ui: &mut egui::Ui,
+    busy: Busy,
+    needs_reimport: bool,
+    design_empty: bool,
+) -> Option<Action> {
     let mut action = None;
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| {
@@ -39,6 +48,20 @@ pub fn show(ui: &mut egui::Ui, busy: Busy, needs_reimport: bool) -> Option<Actio
                     action = Some(Action::ImportNbt(path));
                 }
             }
+            if ui
+                .add_enabled(!busy.jar, egui::Button::new("Set Minecraft Jar"))
+                .clicked()
+            {
+                ui.close();
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Minecraft Jar", &["jar"])
+                    .set_title("Set Minecraft Jar")
+                    .pick_file()
+                {
+                    action = Some(Action::SetJar(path));
+                }
+            }
+            ui.separator();
             if ui
                 .add_enabled(!busy.nbt, egui::Button::new("Export NBT"))
                 .clicked()
@@ -81,17 +104,24 @@ pub fn show(ui: &mut egui::Ui, busy: Busy, needs_reimport: bool) -> Option<Actio
                     action = Some(Action::ExportGlb(path));
                 }
             }
+            ui.separator();
             if ui
-                .add_enabled(!busy.jar, egui::Button::new("Set Minecraft Jar"))
+                .add_enabled(!busy.nbt, egui::Button::new("Clear Design"))
                 .clicked()
             {
                 ui.close();
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Minecraft Jar", &["jar"])
-                    .set_title("Set Minecraft Jar")
-                    .pick_file()
-                {
-                    action = Some(Action::SetJar(path));
+                let confirmed = design_empty
+                    || rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Warning)
+                        .set_title("Clear Design")
+                        .set_description(
+                            "Remove every block from the current design? This cannot be undone.",
+                        )
+                        .set_buttons(rfd::MessageButtons::OkCancel)
+                        .show()
+                        == rfd::MessageDialogResult::Ok;
+                if confirmed {
+                    action = Some(Action::ClearDesign);
                 }
             }
         });

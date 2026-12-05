@@ -476,6 +476,11 @@ it.
     logs an error and leaves the world unchanged.
 *   **Module:** `src/import/nbt.rs`.
 
+**File → Clear Design** empties the world, asking for confirmation first
+unless it has no blocks. The imported file and
+the undo history are dropped, so the next export starts from an empty structure. The camera is
+not moved.
+
 ### 6.5. Block Picker and Variants
 
 *   The right panel lists each block once, by blockstate key, whatever its variants.
