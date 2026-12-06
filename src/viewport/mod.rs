@@ -16,6 +16,7 @@ use crate::models::has_wall_hanging_geometry::{
     has_wall_hanging_geometry, wall_hanging_side,
 };
 use crate::models::{Block, BlockType, Face, StateRotation};
+use crate::shapes::oval_runs;
 use crate::rendering::{
     self, Frames, Highlight, HighlightShape, Scene, SceneMesh, drawn_faces, drawn_quads,
 };
@@ -58,6 +59,9 @@ pub struct Viewport {
     shape_size: Option<String>,
     /// The blocks selected with the Select tool, and the copy of them being pasted.
     selection: Selection,
+    /// The area tool whose shape the Select tool is setting out, after
+    /// Ctrl+H, J, K or L: the blocks in the shape join the selection.
+    select_shape: Option<Tool>,
 }
 
 impl Viewport {
@@ -72,7 +76,24 @@ impl Viewport {
             delete_base: None,
             shape_size: None,
             selection: Selection::new(),
+            select_shape: None,
         }
+    }
+
+    /// Has the Select tool set out one shape as the area tool `shape` does,
+    /// in the layer of the clicked block as when that tool removes blocks.
+    /// The blocks in the finished shape are added to the selection. Escape
+    /// or a right click drops the shape. Ignored for a tool that sets out no
+    /// shape.
+    pub fn begin_select_shape(&mut self, shape: Tool) {
+        if shape.fills_area() {
+            self.select_shape = Some(shape);
+        }
+    }
+
+    /// The area tool whose shape the Select tool is setting out.
+    pub fn select_shape(&self) -> Option<Tool> {
+        self.select_shape
     }
 
     /// The size in cells of the shape an area tool is setting out to place
@@ -165,10 +186,19 @@ impl Viewport {
         let clicked = response.clicked() && !pasting;
         let secondary_clicked = response.secondary_clicked() && !pasting;
         let escape = key_pressed(ui, egui::Key::Escape) && !pasting;
+        // A shape the Select tool is setting out is dropped by Escape, a
+        // right click, or leaving the tool.
+        if tool != Tool::Select {
+            self.select_shape = None;
+        }
+        let shape_cancelled = self.select_shape.is_some() && (secondary_clicked || escape);
+        if shape_cancelled {
+            self.select_shape = None;
+        }
         // A click with the Select tool selects the block under the cursor,
         // or nothing when there is none; with Ctrl held it adds the block to
-        // the selection.
-        if tool == Tool::Select && clicked {
+        // the selection. While it sets out a shape, clicks go to the shape.
+        if tool == Tool::Select && self.select_shape.is_none() && clicked {
             let block = hit
                 .map(|hit| hit.cell)
                 .filter(|cell| world.is_occupied(*cell));
@@ -199,6 +229,12 @@ impl Viewport {
             });
         }
 
+        // While the Select tool sets out a shape, the area tool it borrows
+        // stands in for it. The shape is set out with left clicks, as that
+        // tool sets out a shape of blocks to remove with right clicks.
+        let selecting = self.select_shape.is_some();
+        let tool = self.select_shape.unwrap_or(tool);
+
         // The Rotate, Variant, Push, Flip and Duplicate tools act on blocks
         // only, so they ignore the ground.
         let hit = hit.filter(|hit| !tool.targets_blocks_only() || world.is_occupied(hit.cell));
@@ -225,9 +261,10 @@ impl Viewport {
         }
         // The rectangle of blocks the Square or Oval tool would remove, and
         // the cuboid of the Cube or Ellipsoid tool at either stage, is
-        // dropped by Escape, a left click, or leaving the tool.
+        // dropped by Escape, a left click, or leaving the tool. A shape of
+        // blocks to select is set out with left clicks instead.
         let delete_cancelled = self.delete_anchor.is_some()
-            && (clicked || escape);
+            && ((clicked && !selecting) || escape);
         if delete_cancelled
             || self
                 .delete_anchor
@@ -297,6 +334,7 @@ impl Viewport {
                 });
         if tool.fills_area()
             && clicked
+            && !selecting
             && !delete_cancelled
             && let Some(state) = current_block.state()
         {
@@ -424,7 +462,12 @@ impl Viewport {
         }
 
         let mut hit = hit;
-        if secondary_clicked && !square_cancelled {
+        let area_click = if selecting {
+            clicked
+        } else {
+            secondary_clicked && !square_cancelled && !shape_cancelled
+        };
+        if area_click {
             if tool.fills_area() {
                 // Right click with an area tool sets out a rectangle in the
                 // layer of the clicked block: the first click is one corner,
@@ -432,21 +475,27 @@ impl Viewport {
                 // the blocks in it, or in the oval inscribed in it, are
                 // removed. With the Cube or Ellipsoid tool it is the base of
                 // a cuboid, and a third click removes the blocks in that, or
-                // in the ellipsoid inscribed in it.
+                // in the ellipsoid inscribed in it. While the Select tool
+                // sets out the shape, left clicks do, and the blocks join
+                // the selection instead.
                 match (self.delete_anchor, delete_corner) {
                     (None, _) => self.delete_anchor = hit.map(|hit| (tool, hit)),
                     (Some(_), corner) if tool.fills_volume() => {
                         match (self.delete_base, corner, delete_cuboid) {
                             (None, Some(corner), _) => self.delete_base = Some(corner),
                             (Some(_), _, Some((from, to))) => {
-                                if tool == Tool::Ellipsoid {
+                                if selecting {
+                                    self.selection.add(blocks_in(tool, from, to, world));
+                                    self.select_shape = None;
+                                } else if tool == Tool::Ellipsoid {
                                     history.execute(world, RemoveEllipsoid::new(from, to));
+                                    hit = None;
                                 } else {
                                     history.execute(world, RemoveCuboid::new(from, to));
+                                    hit = None;
                                 }
                                 self.delete_anchor = None;
                                 self.delete_base = None;
-                                hit = None;
                                 ui.ctx().request_repaint();
                             }
                             // The cursor gives no corner or height: keep
@@ -456,13 +505,17 @@ impl Viewport {
                     }
                     (Some((_, anchor)), Some(corner)) => {
                         let (from, to) = (anchor.cell + delete_lift, corner + delete_lift);
-                        if tool == Tool::Oval {
+                        if selecting {
+                            self.selection.add(blocks_in(tool, from, to, world));
+                            self.select_shape = None;
+                        } else if tool == Tool::Oval {
                             history.execute(world, RemoveOval::new(from, to));
+                            hit = None;
                         } else {
                             history.execute(world, RemoveSquare::new(from, to));
+                            hit = None;
                         }
                         self.delete_anchor = None;
-                        hit = None;
                         ui.ctx().request_repaint();
                     }
                     // The cursor is off the rectangle's plane: keep waiting.
@@ -524,6 +577,7 @@ impl Viewport {
                         face: from.face,
                         shape,
                         color: match tool {
+                            _ if selecting => Config::HIGHLIGHT_SELECT_COLOR,
                             _ if deleting => Config::HIGHLIGHT_DELETE_COLOR,
                             Tool::Square => Config::HIGHLIGHT_SQUARE_COLOR,
                             Tool::Oval => Config::HIGHLIGHT_OVAL_COLOR,
@@ -581,6 +635,31 @@ fn clipboard_commands(ui: &egui::Ui) -> (bool, bool) {
             any(|event| matches!(event, egui::Event::Paste(_))),
         )
     })
+}
+
+/// The occupied cells of the shape the area tool `tool` fills in the box of
+/// cells with opposite corner cells `from` and `to`, in any order: the whole
+/// box, or the oval or ellipsoid inscribed in it.
+fn blocks_in(tool: Tool, from: IVec3, to: IVec3, world: &World) -> Vec<IVec3> {
+    let runs = if tool.fills_round() {
+        oval_runs(from, to)
+    } else {
+        vec![(from.min(to), from.max(to))]
+    };
+    let mut cells = Vec::new();
+    for (start, end) in runs {
+        for x in start.x..=end.x {
+            for y in start.y..=end.y {
+                for z in start.z..=end.z {
+                    let cell = IVec3::new(x, y, z);
+                    if world.is_occupied(cell) {
+                        cells.push(cell);
+                    }
+                }
+            }
+        }
+    }
+    cells
 }
 
 /// The shape of the overlay on a face or flat area `tool` is pointed at.
@@ -964,6 +1043,23 @@ mod tests {
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
             .collect();
         BlockState::new(id, properties)
+    }
+
+    #[test]
+    fn a_selection_shape_takes_the_blocks_in_it_and_no_empty_cell() {
+        let mut world = World::new();
+        for x in 0..7 {
+            for z in 0..7 {
+                world.place(IVec3::new(x, 0, z), &state("stone", &[]));
+            }
+        }
+        let (from, to) = (IVec3::new(6, 0, 0), IVec3::new(0, 1, 6));
+        // The layer above is empty.
+        assert_eq!(blocks_in(Tool::Cube, from, to, &world).len(), 49);
+        assert_eq!(blocks_in(Tool::Square, from, IVec3::new(2, 0, 1), &world).len(), 10);
+        let oval = blocks_in(Tool::Oval, from, IVec3::new(0, 0, 6), &world);
+        assert_eq!(oval.len(), 3 + 5 + 7 + 7 + 7 + 5 + 3);
+        assert!(!oval.contains(&IVec3::ZERO));
     }
 
     #[test]

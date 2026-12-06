@@ -448,7 +448,24 @@ impl App {
     /// tool, V to the Variant tool, T to the Push tool, F to the Flip tool,
     /// G to the Duplicate tool, H to the Square tool, J to the Oval tool,
     /// K to the Cube tool, L to the Ellipsoid tool and Y to the Select tool.
+    ///
+    /// While the Select tool is active, Ctrl+H, J, K or L keeps it and has it
+    /// set out one shape as that area tool does: the blocks in the shape are
+    /// added to the selection.
     fn handle_tool_shortcuts(&mut self, ui: &egui::Ui) {
+        if self.active_tool == Tool::Select && ui.input(|input| input.modifiers.command) {
+            for (key, shape) in [
+                (egui::Key::H, Tool::Square),
+                (egui::Key::J, Tool::Oval),
+                (egui::Key::K, Tool::Cube),
+                (egui::Key::L, Tool::Ellipsoid),
+            ] {
+                if viewport::key_pressed(ui, key) {
+                    self.viewport.begin_select_shape(shape);
+                }
+            }
+            return;
+        }
         if viewport::key_pressed(ui, egui::Key::Y) {
             self.active_tool = Tool::Select;
         }
@@ -596,7 +613,12 @@ impl eframe::App for App {
                     ui.add(egui::Image::new((icon, egui::Vec2::splat(HOTBAR_ICON_SIZE))));
                 }
                 let block_text = self.current_block.label();
-                let tool_text = format!("Tool: {}", self.active_tool.name());
+                let tool_text = match self.viewport.select_shape() {
+                    Some(shape) if self.active_tool == Tool::Select => {
+                        format!("Tool: Select ({})", shape.name())
+                    }
+                    _ => format!("Tool: {}", self.active_tool.name()),
+                };
                 // The size of the shape an area tool is setting out, stated
                 // after the tool.
                 let size_text = self.viewport.shape_size().map(|size| format!("Size: {size}"));

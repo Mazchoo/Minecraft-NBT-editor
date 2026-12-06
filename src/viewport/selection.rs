@@ -67,6 +67,15 @@ impl Selection {
         self.refresh_frames();
     }
 
+    /// Adds `cells` to the selection.
+    pub fn add(&mut self, cells: impl IntoIterator<Item = IVec3>) {
+        let before = self.cells.len();
+        self.cells.extend(cells);
+        if self.cells.len() != before {
+            self.refresh_frames();
+        }
+    }
+
     /// Deselects every block and stops positioning a paste. The copy is
     /// kept.
     pub fn clear(&mut self) {
@@ -194,6 +203,14 @@ mod tests {
         assert_eq!(selected(&selection).len(), 2);
         selection.pick(Some(IVec3::ZERO), true);
         assert_eq!(selected(&selection).len(), 2);
+    }
+
+    #[test]
+    fn added_cells_join_the_selection() {
+        let mut selection = Selection::new();
+        selection.pick(Some(IVec3::ZERO), false);
+        selection.add([IVec3::X, IVec3::ZERO, IVec3::Y]);
+        assert_eq!(selected(&selection), [[0, 0, 0], [0, 1, 0], [1, 0, 0]]);
     }
 
     #[test]
