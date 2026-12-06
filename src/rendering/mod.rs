@@ -18,7 +18,7 @@ use glam::Mat4;
 use crate::textures::TextureLibrary;
 use crate::world::GridBounds;
 
-pub use block_mesh::{BlockMesh, BlockVertex, drawn_faces, drawn_shape};
+pub use block_mesh::{BlockMesh, BlockVertex, drawn_faces, drawn_quads, drawn_shape};
 pub use frames::Frames;
 pub use highlight::{Highlight, HighlightShape};
 pub use scene_mesh::{MeshUpdates, SceneMesh};

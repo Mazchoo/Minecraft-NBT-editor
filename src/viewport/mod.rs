@@ -12,9 +12,12 @@ use key_events::{cursor_ndc, handle_input};
 use crate::block_models::ModelLibrary;
 use crate::config::Config;
 use crate::current_block::CurrentBlock;
+use crate::models::has_wall_hanging_geometry::{
+    has_wall_hanging_geometry, wall_hanging_side,
+};
 use crate::models::{Block, BlockType, Face, StateRotation};
 use crate::rendering::{
-    self, Frames, Highlight, HighlightShape, Scene, SceneMesh, drawn_faces,
+    self, Frames, Highlight, HighlightShape, Scene, SceneMesh, drawn_faces, drawn_quads,
 };
 use crate::textures::TextureLibrary;
 use crate::transactions::{
@@ -744,7 +747,14 @@ fn rotated(state: &BlockState, about: Face, models: &ModelLibrary) -> Option<Blo
 /// it is drawn ([`rotated`]) so its bottom goes from the floor to `face`: not
 /// at all on top of a block, a quarter turn against a side, a half turn
 /// under one. A turn no blockstate draws is kept as a free turn.
+///
+/// A block that is drawn hanging on a side of its cell ([`hanging_side`])
+/// is the exception: against a side face it is hung on that wall instead
+/// ([`hung_on`]).
 fn resting_on(state: &BlockState, face: Face, part: IVec3, models: &ModelLibrary) -> BlockState {
+    if let Some(hung) = hung_on(state, face, models) {
+        return hung;
+    }
     let (about, quarter_turns) = floor_turn(face);
     // The clicked part as the block sees it before it is turned.
     let back = StateRotation::quarter_turn(about.opposite());
@@ -764,6 +774,35 @@ fn resting_on(state: &BlockState, face: Face, part: IVec3, models: &ModelLibrary
         }
     }
     placed
+}
+
+/// The side of its cell that `block` is drawn hanging on
+/// ([`wall_hanging_side`]).
+fn hanging_side(block: &Block) -> Option<Face> {
+    wall_hanging_side(&drawn_quads(block))
+}
+
+/// `state` as the Extend tool hangs it on the side `face` of the block
+/// beside it: turned about the vertical as it is drawn ([`rotated`]) until
+/// the side it hangs on ([`hanging_side`]) is the one against `face`. `None`
+/// for a block that is not drawn hanging on a side, for one no turn brings
+/// to that side, and for the top or bottom of a block, which nothing hangs
+/// on.
+fn hung_on(state: &BlockState, face: Face, models: &ModelLibrary) -> Option<BlockState> {
+    if face.offset().y != 0 {
+        return None;
+    }
+    let mut hung = state.with_turn(StateRotation::IDENTITY);
+    if !has_wall_hanging_geometry(&drawn_quads(&drawn(&hung, models))) {
+        return None;
+    }
+    for _ in 0..4 {
+        if hanging_side(&drawn(&hung, models)) == Some(face.opposite()) {
+            return Some(hung);
+        }
+        hung = rotated(&hung, Face::Up, models)?;
+    }
+    None
 }
 
 /// The quarter turns that carry a block's bottom from the floor to `face` of
@@ -1084,6 +1123,81 @@ mod tests {
             .collect();
         assert_eq!(arms.len(), 1);
         assert_eq!(arms[0].rotate(placed.turn()), Face::Up);
+    }
+
+    #[test]
+    fn extend_hangs_a_block_drawn_on_a_wall_by_the_side_it_hangs_on() {
+        let models = models();
+        // Vanilla's default wall head faces north: it hangs on the south.
+        let head = state("creeper_wall_head", &[]);
+        assert_eq!(hanging_side(&drawn(&head, &models)), Some(Face::South));
+        for face in [Face::North, Face::East, Face::South, Face::West] {
+            let placed = resting_on(&head, face, IVec3::ZERO, &models);
+            // Upright, against the hit face.
+            assert!(placed.turn().is_identity(), "{face:?}");
+            assert_eq!(
+                hanging_side(&drawn(&placed, &models)),
+                Some(face.opposite()),
+                "{face:?}"
+            );
+            // Nothing hangs on a floor or a ceiling.
+            assert_eq!(hung_on(&head, Face::Up, &models), None);
+        }
+        // A block that stands on the floor or fills its cell does not hang.
+        for id in ["creeper_head", "oak_sign", "chest", "stone"] {
+            let block = drawn(&state(id, &[]), &models);
+            assert_eq!(hanging_side(&block), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn extend_hangs_a_ladder_on_the_wall_behind_it() {
+        // As in vanilla: a sheet just off the south side, facing north.
+        let dir = std::env::temp_dir().join(format!(
+            "minecraft-nbt-editor-viewport-ladder-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("ladder.json"),
+            r##"{"elements": [{"from": [0, 0, 15.2], "to": [16, 16, 15.2], "faces": {
+                "north": {"texture": "#texture"}, "south": {"texture": "#texture"}
+            }}]}"##,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(crate::constants::MODELS_MANIFEST_FILE),
+            r#"{"ladder": {"file_name": "ladder.json", "parent": null,
+                "textures": {"texture": "ladder"}, "elements_from": "ladder"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
+            r#"{"ladder": {"variants": [
+                {"properties": {"facing": "north"}, "apply": {"model": "ladder"}},
+                {"properties": {"facing": "east"}, "apply": {"model": "ladder", "y": 90}},
+                {"properties": {"facing": "south"}, "apply": {"model": "ladder", "y": 180}},
+                {"properties": {"facing": "west"}, "apply": {"model": "ladder", "y": 270}}
+            ]}}"#,
+        )
+        .unwrap();
+        let models = ModelLibrary::from_cache_dir(&dir);
+        let ladder = state("ladder", &[("facing", "north")]);
+        assert_eq!(hanging_side(&drawn(&ladder, &models)), Some(Face::South));
+        for face in [Face::North, Face::East, Face::South, Face::West] {
+            // Upright against the hit face, facing out of the wall.
+            let placed = resting_on(&ladder, face, IVec3::ZERO, &models);
+            assert_eq!(placed, state("ladder", &[("facing", face.name())]), "{face:?}");
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_door_against_a_side_of_its_cell_stands_and_does_not_hang() {
+        let (models, dir) = door_models();
+        let door = drawn(&state("door", &[("facing", "east")]), &models);
+        assert_eq!(hanging_side(&door), None);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

@@ -120,6 +120,18 @@ pub fn drawn_faces(block: &Block, textured: bool) -> Vec<DrawnFace> {
     faces
 }
 
+/// Every face `block` draws with nothing around it, each as its four
+/// corners in order around the face, in blocks from the low corner of its
+/// cell.
+pub fn drawn_quads(block: &Block) -> Vec<[Vec3; 4]> {
+    let mut mesh = BlockMesh::unshaded();
+    mesh.place(block, IVec3::ZERO, |_| 0, 0);
+    mesh.vertices
+        .chunks_exact(4)
+        .map(|quad| std::array::from_fn(|i| Vec3::from_array(quad[i].position)))
+        .collect()
+}
+
 /// The space `block` fills, as cells one sixteenth of a block across: for
 /// each of its elements, every cell the box around the element reaches
 /// into. An element turned within its model, such as a lever's handle,

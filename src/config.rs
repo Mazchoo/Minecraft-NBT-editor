@@ -127,6 +127,17 @@ impl Config {
     /// the two fight over the depth buffer and the overlay flickers.
     pub const HIGHLIGHT_OUTSET: f32 = 0.008;
 
+    /// Depth, in blocks, of the slab of its cell behind each face in which
+    /// what a block draws counts as lying against that face, when telling
+    /// which face the block is fixed to. Just under one model pixel: a
+    /// ladder is 0.8 of a pixel off its wall, and the sides of a chest, a
+    /// pixel in from every side, lie against none.
+    pub const HANGING_TOLERANCE: f32 = 0.06;
+
+    /// How many times more of a block has to lie against one face of its
+    /// cell than against any other for the block to be fixed to that face.
+    pub const HANGING_FACE_RATIO: f32 = 10.0;
+
     /// Closest, in blocks, the camera gets when framing an imported
     /// structure, so a single block is not viewed from up close.
     pub const MIN_FRAME_DISTANCE: f32 = 4.0;
