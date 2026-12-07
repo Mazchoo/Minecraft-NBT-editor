@@ -76,6 +76,22 @@ impl Selection {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.cells.is_empty()
+    }
+
+    /// The selected cells, in no particular order.
+    pub fn cells(&self) -> Vec<IVec3> {
+        self.cells.iter().copied().collect()
+    }
+
+    /// Moves the selection by `offset`, for when its blocks have been moved
+    /// by it.
+    pub fn shift(&mut self, offset: IVec3) {
+        self.cells = self.cells.iter().map(|cell| *cell + offset).collect();
+        self.refresh_frames();
+    }
+
     /// Deselects every block and stops positioning a paste. The copy is
     /// kept.
     pub fn clear(&mut self) {
@@ -211,6 +227,15 @@ mod tests {
         selection.pick(Some(IVec3::ZERO), false);
         selection.add([IVec3::X, IVec3::ZERO, IVec3::Y]);
         assert_eq!(selected(&selection), [[0, 0, 0], [0, 1, 0], [1, 0, 0]]);
+    }
+
+    #[test]
+    fn a_shift_moves_every_selected_cell() {
+        let mut selection = Selection::new();
+        selection.pick(Some(IVec3::ZERO), false);
+        selection.pick(Some(IVec3::X), true);
+        selection.shift(IVec3::new(1, 2, -3));
+        assert_eq!(selected(&selection), [[1, 2, -3], [2, 2, -3]]);
     }
 
     #[test]

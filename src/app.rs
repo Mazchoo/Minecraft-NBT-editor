@@ -432,11 +432,12 @@ impl App {
     }
 
     /// Ctrl+Z undoes the last transaction. Left to the focused widget while
-    /// one is taking keyboard input, so text fields keep their own undo.
+    /// one is taking keyboard input, so text fields keep their own undo, and
+    /// ignored while a modal is open.
     fn handle_undo_shortcut(&mut self, ui: &mut egui::Ui) {
         const UNDO: egui::KeyboardShortcut =
             egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Z);
-        if ui.ctx().egui_wants_keyboard_input() {
+        if viewport::keyboard_taken(ui.ctx()) {
             return;
         }
         if ui.input_mut(|input| input.consume_shortcut(&UNDO)) {
@@ -451,7 +452,8 @@ impl App {
     ///
     /// While the Select tool is active, Ctrl+H, J, K or L keeps it and has it
     /// set out one shape as that area tool does: the blocks in the shape are
-    /// added to the selection.
+    /// added to the selection. Ctrl+T opens the modal that moves the selected
+    /// blocks by an X, Y and Z offset.
     fn handle_tool_shortcuts(&mut self, ui: &egui::Ui) {
         if self.active_tool == Tool::Select && ui.input(|input| input.modifiers.command) {
             for (key, shape) in [
@@ -463,6 +465,9 @@ impl App {
                 if viewport::key_pressed(ui, key) {
                     self.viewport.begin_select_shape(shape);
                 }
+            }
+            if viewport::key_pressed(ui, egui::Key::T) {
+                self.viewport.begin_offset_selection();
             }
             return;
         }
@@ -525,9 +530,10 @@ fn truncated_label(ui: &mut egui::Ui, text: String, max_width: f32) {
 
 impl eframe::App for App {
     /// Takes Tab and Shift+Tab for variant cycling before egui uses them to
-    /// move keyboard focus. Left alone while a text field is being typed in.
+    /// move keyboard focus. Left alone while a text field is being typed in
+    /// or a modal is open.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        if ctx.egui_wants_keyboard_input() {
+        if viewport::keyboard_taken(ctx) {
             return;
         }
         raw_input.events.retain(|event| match event {

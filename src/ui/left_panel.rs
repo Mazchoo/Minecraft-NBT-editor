@@ -31,6 +31,7 @@ pub enum Tool {
     /// [`Tool::Cube`], it is the ellipsoid inscribed in that cuboid.
     Ellipsoid,
     /// Selects the clicked block; with Ctrl held, adds it to the selection.
+    /// Ctrl+T moves the selected blocks by an offset typed into a modal.
     /// After Ctrl+H, J, K or L it sets out one shape as the Square, Oval,
     /// Cube or Ellipsoid tool does and adds the blocks in it.
     Select,

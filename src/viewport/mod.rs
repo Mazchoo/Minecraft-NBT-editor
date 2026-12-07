@@ -22,7 +22,7 @@ use crate::rendering::{
 };
 use crate::textures::TextureLibrary;
 use crate::transactions::{
-    ChangeVariant, History, PasteBlocks, PlaceBlock, PlaceCuboid, PlaceEllipsoid, PlaceOval,
+    ChangeVariant, History, MoveBlocks, PasteBlocks, PlaceBlock, PlaceCuboid, PlaceEllipsoid, PlaceOval,
     PlaceSquare, PushBlocks, RemoveBlock, RemoveCuboid, RemoveEllipsoid, RemoveOval, RemoveSquare,
 };
 use crate::ui::left_panel::Tool;
@@ -62,6 +62,24 @@ pub struct Viewport {
     /// The area tool whose shape the Select tool is setting out, after
     /// Ctrl+H, J, K or L: the blocks in the shape join the selection.
     select_shape: Option<Tool>,
+    /// The Offset Selection modal, while it is open.
+    offset_modal: Option<OffsetModal>,
+    /// How many times the Offset Selection modal has been opened.
+    offset_modal_opens: u32,
+}
+
+/// The modal opened with Ctrl+T while the Select tool is active, which moves
+/// the selected blocks by the offset typed into it.
+struct OffsetModal {
+    /// Cells to move the selected blocks by on each axis.
+    offset: IVec3,
+    /// Whether the modal has yet to be drawn, when its first field takes
+    /// keyboard focus.
+    opening: bool,
+    /// How many times the modal had been opened before this time. Its
+    /// fields are identified by it, so text left half-typed in a field when
+    /// the modal closed is not shown again the next time.
+    opened_before: u32,
 }
 
 impl Viewport {
@@ -77,6 +95,74 @@ impl Viewport {
             shape_size: None,
             selection: Selection::new(),
             select_shape: None,
+            offset_modal: None,
+            offset_modal_opens: 0,
+        }
+    }
+
+    /// Opens the modal that asks for an X, Y and Z offset and moves the
+    /// selected blocks by it on Enter or OK; Escape, Cancel or a click
+    /// outside closes it and moves nothing. Does nothing while no block is
+    /// selected.
+    pub fn begin_offset_selection(&mut self) {
+        if !self.selection.is_empty() && self.offset_modal.is_none() {
+            self.select_shape = None;
+            self.selection.end_paste();
+            self.offset_modal = Some(OffsetModal {
+                offset: IVec3::ZERO,
+                opening: true,
+                opened_before: self.offset_modal_opens,
+            });
+            self.offset_modal_opens = self.offset_modal_opens.wrapping_add(1);
+        }
+    }
+
+    /// Draws the Offset Selection modal while it is open, and moves the
+    /// selected blocks and the selection with them once it is confirmed.
+    fn show_offset_modal(&mut self, ctx: &egui::Context, world: &mut World, history: &mut History) {
+        let Some(modal) = &mut self.offset_modal else {
+            return;
+        };
+        let count = self.selection.frames().len();
+        let response = egui::Modal::new(egui::Id::new("offset_selection")).show(ctx, |ui| {
+            ui.heading("Offset Selection");
+            ui.label(format!(
+                "Move {count} selected block{} by:",
+                if count == 1 { "" } else { "s" }
+            ));
+            ui.push_id(modal.opened_before, |ui| {
+                ui.horizontal(|ui| {
+                    for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
+                        ui.label(label);
+                        // Focused before it is drawn, so the field sees the
+                        // focus arrive and selects its text for typing over.
+                        if axis == 0 && modal.opening {
+                            let field = ui.next_auto_id();
+                            ui.memory_mut(|memory| memory.request_focus(field));
+                        }
+                        ui.add(egui::DragValue::new(&mut modal.offset[axis]).speed(0.1));
+                    }
+                });
+            });
+            modal.opening = false;
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let ok = ui.button("OK").clicked();
+                let cancel = ui.button("Cancel").clicked();
+                (ok, cancel)
+            })
+            .inner
+        });
+        let (ok, cancel) = response.inner;
+        let enter = ctx.input(|input| input.key_pressed(egui::Key::Enter));
+        let offset = modal.offset;
+        if cancel || response.should_close() {
+            self.offset_modal = None;
+        } else if ok || enter {
+            self.offset_modal = None;
+            if history.execute(world, MoveBlocks::new(self.selection.cells(), offset)) {
+                self.selection.shift(offset);
+            }
         }
     }
 
@@ -169,6 +255,7 @@ impl Viewport {
         // cursor, a right click or Escape drops it. Until then clicks do not
         // reach the tool.
         self.selection.prune(world);
+        self.show_offset_modal(ui.ctx(), world, history);
         let (copy, paste) = clipboard_commands(ui);
         if copy {
             let count = self.selection.copy(world);
@@ -599,11 +686,17 @@ impl Viewport {
     }
 }
 
+/// Whether the keyboard belongs to something other than the editor's
+/// shortcuts: a text field has keyboard focus, or a modal is open.
+pub fn keyboard_taken(ctx: &egui::Context) -> bool {
+    ctx.egui_wants_keyboard_input() || ctx.memory(|memory| memory.top_modal_layer().is_some())
+}
+
 /// Whether `key` went down this frame. Key repeat is ignored, and so is any
-/// key while a text field has keyboard focus, so typing in the search box does
-/// not trigger viewport shortcuts.
+/// key while a text field has keyboard focus or a modal is open, so typing in
+/// the search box does not trigger viewport shortcuts.
 pub fn key_pressed(ui: &egui::Ui, key: egui::Key) -> bool {
-    if ui.ctx().egui_wants_keyboard_input() {
+    if keyboard_taken(ui.ctx()) {
         return false;
     }
     ui.input(|input| {
@@ -625,7 +718,7 @@ pub fn key_pressed(ui: &egui::Ui, key: egui::Key) -> bool {
 /// copy and paste events, not as keys. Both are left to a text field that has
 /// keyboard focus.
 fn clipboard_commands(ui: &egui::Ui) -> (bool, bool) {
-    if ui.ctx().egui_wants_keyboard_input() {
+    if keyboard_taken(ui.ctx()) {
         return (false, false);
     }
     ui.input(|input| {
