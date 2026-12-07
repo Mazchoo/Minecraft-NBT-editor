@@ -13,6 +13,9 @@
 //! - in the `nbt_editor_states` tag, exactly as the editor holds it.
 //!   Minecraft ignores this tag. The editor reads it on import and restores
 //!   the block's exact turn.
+//!
+//! The palette entry of such a block is chosen on every export, so it is
+//! not copied from the file.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -34,9 +37,12 @@ use crate::import::nbt::{
     read_block,
 };
 use crate::block_models::ModelLibrary;
-use crate::models::Block;
+use crate::models::{Block, BlockType};
 use crate::nbt::{Compound, Document, List, Tag};
 use crate::rendering::{drawn_faces, drawn_shape};
+use crate::variants_constants::{
+    FACING_PROPERTY, IMPLICIT_FACINGS, ROTATION_PROPERTY, ROTATION_STEPS,
+};
 use crate::world::{BlockState, World};
 
 /// Writes `world` to `path` as a gzipped structure file. `source` is the
@@ -87,6 +93,13 @@ pub fn to_document(world: &World, source: Option<&Document>) -> Result<Document,
 /// back as the upside-down stair it then is. When no state of the block
 /// fills the space it does, the free turn is written into `facing` or
 /// `axis` ([`BlockState::exported`]).
+///
+/// A block built by hand (a sign, a head, a chest) is drawn by `facing` or
+/// `rotation` although its blockstate file lists neither. Its states with
+/// each value of those are tried as well, and a state that leaves the
+/// property out is turned from the value it is drawn with: a wall sign with
+/// no `facing`, turned to hang on another wall, is written with the `facing`
+/// that hangs it there.
 pub fn written_state(state: &BlockState, models: &ModelLibrary) -> BlockState {
     let base = state.with_turn(crate::models::StateRotation::IDENTITY);
     let variants = models.states(&state.name);
@@ -114,6 +127,33 @@ pub fn written_state(state: &BlockState, models: &ModelLibrary) -> BlockState {
             candidate
         })
         .collect();
+    // The state with the orientation it is drawn in written out, for a
+    // block whose blockstate file does not list it.
+    let before = drawn(&base);
+    let from_models = matches!(
+        before.block_type(),
+        BlockType::Basic(_) | BlockType::Elements
+    );
+    let oriented = if from_models && models.is_defined(&state.name) {
+        base.clone()
+    } else {
+        base.with_implicit_orientation(|candidate| drawn(candidate).draws_like(&before))
+    };
+    let rotations = (0..ROTATION_STEPS).map(|step| step.to_string());
+    let facings = IMPLICIT_FACINGS.iter().map(|facing| (*facing).to_owned());
+    for (property, values) in [
+        (FACING_PROPERTY, facings.collect::<Vec<_>>()),
+        (ROTATION_PROPERTY, rotations.collect()),
+    ] {
+        if !oriented.properties.contains_key(property) || base.properties.contains_key(property) {
+            continue;
+        }
+        candidates.extend(values.into_iter().map(|value| {
+            let mut candidate = oriented.clone();
+            candidate.properties.insert(property.to_owned(), value);
+            candidate
+        }));
+    }
     let changes = |candidate: &BlockState| {
         candidate
             .properties
@@ -138,7 +178,7 @@ pub fn written_state(state: &BlockState, models: &ModelLibrary) -> BlockState {
                 .find(|candidate| !wanted.is_empty() && drawn_shape(&drawn(candidate)) == wanted)
         })
         .cloned()
-        .unwrap_or_else(|| state.exported())
+        .unwrap_or_else(|| oriented.with_turn(state.turn()).exported())
 }
 
 /// `world` as a structure, starting from `source`. `written` gives the
@@ -203,45 +243,53 @@ fn to_document_as(
     }
     root.set(STRUCTURE_BLOCKS_TAG, Tag::List(blocks));
 
-    let several = has_several_palettes(root)?;
-    for &index in &added {
-        let entry = palette_tag(&written(&palette[index as usize]));
-        if several {
-            let palettes = root
-                .get_mut(STRUCTURE_PALETTES_TAG)
-                .and_then(Tag::as_list_mut)
-                .ok_or(StructureError::InvalidTag(STRUCTURE_PALETTES_TAG))?;
-            for palette in palettes.items_mut() {
+    // The palette is written from the world's states: the file's, then
+    // the ones the editor added. An entry of the file's is kept when it
+    // already says its state.
+    let states: Vec<&BlockState> = palette[..source_palette_len]
+        .iter()
+        .chain(added.iter().map(|&index| &palette[index as usize]))
+        .collect();
+    let mut lists: Vec<&mut List> = Vec::new();
+    if has_several_palettes(root)? {
+        let palettes = root
+            .get_mut(STRUCTURE_PALETTES_TAG)
+            .and_then(Tag::as_list_mut)
+            .ok_or(StructureError::InvalidTag(STRUCTURE_PALETTES_TAG))?;
+        for palette in palettes.items_mut() {
+            lists.push(
                 palette
                     .as_list_mut()
-                    .ok_or(StructureError::InvalidTag(STRUCTURE_PALETTES_TAG))?
-                    .push(entry.clone());
-            }
-        } else {
-            if root.get(STRUCTURE_PALETTE_TAG).is_none() {
-                root.set(STRUCTURE_PALETTE_TAG, Tag::List(List::new()));
-            }
+                    .ok_or(StructureError::InvalidTag(STRUCTURE_PALETTES_TAG))?,
+            );
+        }
+    } else {
+        if root.get(STRUCTURE_PALETTE_TAG).is_none() {
+            root.set(STRUCTURE_PALETTE_TAG, Tag::List(List::new()));
+        }
+        lists.push(
             root.get_mut(STRUCTURE_PALETTE_TAG)
                 .and_then(Tag::as_list_mut)
-                .ok_or(StructureError::InvalidTag(STRUCTURE_PALETTE_TAG))?
-                .push(entry);
+                .ok_or(StructureError::InvalidTag(STRUCTURE_PALETTE_TAG))?,
+        );
+    }
+    for list in lists {
+        for (index, state) in states.iter().enumerate() {
+            if index >= list.items().len() {
+                list.push(palette_tag(&written(state)));
+            } else if let Some(entry) = list.items_mut().into_iter().nth(index)
+                && !says(entry, state)?
+            {
+                *entry = palette_tag(&written(state));
+            }
         }
     }
 
     // The state of every written palette entry that is not the state the
     // world holds for it, so that an import gets the world's back.
     let mut editor_states = List::new();
-    for (index, entry) in palette_entries(root)?.iter().enumerate() {
-        let state = match index.checked_sub(source_palette_len) {
-            None => palette.get(index),
-            Some(position) => added
-                .iter()
-                .nth(position)
-                .map(|&index| &palette[index as usize]),
-        };
-        if let Some(state) = state
-            && block_state(entry)? != *state
-        {
+    for (index, (entry, state)) in palette_entries(root)?.iter().zip(&states).enumerate() {
+        if block_state(entry)? != **state {
             let mut entry = palette_tag(state);
             let fields = entry.as_compound_mut().expect("palette_tag makes one");
             fields.set(EDITOR_STATE_INDEX_TAG, Tag::Int(index as i32));
@@ -283,6 +331,14 @@ fn empty_structure() -> Document {
 
 fn pos_tag(pos: IVec3) -> Tag {
     Tag::List(pos.to_array().into_iter().map(Tag::Int).collect())
+}
+
+/// Whether the file's palette `entry` can stay where `state` is written:
+/// it is that state, or it is another block, as an entry of a second
+/// palette is.
+fn says(entry: &Tag, state: &BlockState) -> Result<bool, StructureError> {
+    let entry = block_state(entry)?;
+    Ok(entry == *state || entry.name != state.name)
 }
 
 fn palette_tag(state: &BlockState) -> Tag {
@@ -459,6 +515,36 @@ mod tests {
         let imported = from_bytes(&file).unwrap();
         assert_eq!(imported.world.get(IVec3::Y), Some(&stair));
         assert_eq!(imported.world.blocks().count(), 2);
+    }
+
+    #[test]
+    fn the_entry_of_a_state_minecraft_does_not_have_is_not_copied_from_the_file() {
+        let Imported { world, document } = import(nbt!({
+            "size": [2, 1, 1],
+            "palette": [
+                { "Name": "minecraft:stone" },
+                { "Name": "minecraft:oak_wall_sign" },
+            ],
+            "blocks": [{ "pos": [0, 0, 0], "state": 0 }, { "pos": [1, 0, 0], "state": 1 }],
+            "nbt_editor_states": [{
+                "Name": "minecraft:oak_wall_sign",
+                "Properties": { "editor_turn": "up_east" },
+                "index": 1,
+            }],
+        }));
+        let east = |_: &BlockState| {
+            let mut sign = state("oak_wall_sign");
+            sign.properties.insert("facing".into(), "east".into());
+            sign
+        };
+        let written = to_document_as(&world, Some(&document), &east).unwrap();
+        let entries = palette_entries(&written.root).unwrap();
+        assert_eq!(block_state(&entries[0]).unwrap(), state("stone"));
+        assert_eq!(block_state(&entries[1]).unwrap(), east(&state("stone")));
+        // The editor still gets its own state back.
+        let again = from_bytes(&gzipped(&written).unwrap()).unwrap();
+        assert_eq!(again.world.get(IVec3::X), world.get(IVec3::X));
+        assert!(again.world.get(IVec3::X).unwrap().properties.contains_key("editor_turn"));
     }
 
     #[test]

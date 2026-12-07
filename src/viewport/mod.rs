@@ -1120,7 +1120,7 @@ mod tests {
                 r#"{{
                     "stone": {{"variants": [{{"properties": {{}}, "apply": {{"model": "stone"}}}}]}},
                     "creeper_head": {entity}, "creeper_wall_head": {entity},
-                    "oak_sign": {entity}, "chest": {entity}
+                    "oak_sign": {entity}, "oak_wall_sign": {entity}, "chest": {entity}
                 }}"#
             ),
         )
@@ -1548,6 +1548,31 @@ mod tests {
 
         // A cube keeps its shape however it is turned: no `facing` is added.
         let models = self::models();
+
+        // A wall sign is drawn by `facing`, which its blockstate file does
+        // not list. Without it the sign faces north.
+        let sign = state("oak_wall_sign", &[]);
+        let facing = |facing| state("oak_wall_sign", &[("facing", facing)]);
+        assert_eq!(written_state(&sign, &models), sign);
+        let mut turned = sign.clone();
+        for wall in ["east", "south", "west"] {
+            turned = turned.with_turn(turned.turn().then(StateRotation::quarter_turn(Face::Up)));
+            assert_eq!(written_state(&turned, &models), facing(wall));
+        }
+        assert_eq!(
+            written_state(&facing("west").with_turn(StateRotation::quarter_turn(Face::Up)), &models),
+            facing("north")
+        );
+        // Upside down on the east wall: no state draws it, and it is
+        // written facing the way it does.
+        let upside_down = state("oak_wall_sign", &[("editor_turn", "down_east")]);
+        assert_eq!(written_state(&upside_down, &models), facing("east"));
+        // A standing sign turned about the vertical takes a `rotation`.
+        let standing = state("oak_sign", &[]).with_turn(StateRotation::quarter_turn(Face::Up));
+        assert_eq!(
+            written_state(&standing, &models),
+            state("oak_sign", &[("rotation", "4")])
+        );
         let stone = state("stone", &[]);
         let turned = stone.with_turn(StateRotation::quarter_turn(Face::East));
         assert_eq!(written_state(&turned, &models), stone);
