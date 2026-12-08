@@ -722,4 +722,7 @@ There are also layers to classify blocks and entities and determine individual b
 
 ## Open Issues
 
+- Add view menu with Q button and brightness and hue adjustment
+- Pasting highlights the blocks just pasted
+- Selection can be flipped and rotated around median
 - Support mods block import
