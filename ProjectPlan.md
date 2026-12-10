@@ -726,3 +726,5 @@ There are also layers to classify blocks and entities and determine individual b
 - Pasting highlights the blocks just pasted
 - Selection can be flipped and rotated around median
 - Support mods block import
+- Importing pushes by blocks below y = 0, investigate and fix
+- Add a select all functionality
