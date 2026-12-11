@@ -10,11 +10,13 @@ use flate2::read::GzDecoder;
 use glam::IVec3;
 
 use crate::constants::{
-    BLOCK_POS_TAG, BLOCK_STATE_TAG, EDITOR_STATE_INDEX_TAG, GZIP_MAGIC, PALETTE_NAME_TAG,
-    PALETTE_PROPERTIES_TAG, STRUCTURE_BLOCKS_TAG, STRUCTURE_EDITOR_STATES_TAG,
-    STRUCTURE_PALETTE_TAG, STRUCTURE_PALETTES_TAG,
+    BLOCK_POS_TAG, BLOCK_STATE_TAG, GZIP_MAGIC, PALETTE_NAME_TAG, PALETTE_PROPERTIES_TAG,
+    STRUCTURE_BLOCKS_TAG, STRUCTURE_PALETTE_TAG, STRUCTURE_PALETTES_TAG,
 };
 use crate::custom_block_keys::CustomBlockKey;
+use crate::custom_export_keys::{
+    EDITOR_STATE_PALETTE_INDEX_TAG, STRUCTURE_EDITOR_OFFSET_TAG, STRUCTURE_EDITOR_STATES_TAG,
+};
 use crate::nbt::{Compound, Document, List, NbtError, Tag};
 use crate::world::{BlockState, World};
 
@@ -104,7 +106,7 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Imported, StructureError> {
     for entry in list(&document.root, STRUCTURE_EDITOR_STATES_TAG)? {
         let index = entry
             .as_compound()
-            .and_then(|entry| entry.get(EDITOR_STATE_INDEX_TAG))
+            .and_then(|entry| entry.get(EDITOR_STATE_PALETTE_INDEX_TAG))
             .and_then(Tag::as_int)
             .ok_or(StructureError::InvalidTag(STRUCTURE_EDITOR_STATES_TAG))?;
         let state = block_state(entry)?;
@@ -117,11 +119,13 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Imported, StructureError> {
         }
     }
 
+    // Blocks the editor moved up to start at zero go back where they were.
+    let offset = editor_offset(&document.root)?;
     let mut blocks = Vec::new();
     for (index, entry) in block_entries(&document.root)?.iter().enumerate() {
         let (cell, state) = read_block(index, entry, palette.len())?;
         if !is_air(&palette[state]) {
-            blocks.push((cell, state as u32));
+            blocks.push((cell - offset, state as u32));
         }
     }
 
@@ -147,6 +151,22 @@ pub(crate) fn palette_entries(root: &Compound) -> Result<&[Tag], StructureError>
         .as_list()
         .map(List::items)
         .ok_or(StructureError::InvalidTag(STRUCTURE_PALETTES_TAG))
+}
+
+/// How far the editor moved the structure up each axis when it wrote the
+/// file: a block's cell in the world is its `pos` less this. Zero for a file
+/// without the tag.
+pub(crate) fn editor_offset(root: &Compound) -> Result<IVec3, StructureError> {
+    let Some(offset) = root.get(STRUCTURE_EDITOR_OFFSET_TAG) else {
+        return Ok(IVec3::ZERO);
+    };
+    let offset: Option<Vec<i32>> = offset
+        .as_list()
+        .and_then(|offset| offset.items().iter().map(Tag::as_int).collect());
+    match offset.as_deref() {
+        Some(&[x, y, z]) => Ok(IVec3::new(x, y, z)),
+        _ => Err(StructureError::InvalidTag(STRUCTURE_EDITOR_OFFSET_TAG)),
+    }
 }
 
 /// The entries of `blocks`, in file order.
@@ -304,6 +324,17 @@ mod tests {
     fn reads_gzipped_files() {
         let world = from_bytes(&gzip(&sample())).unwrap();
         assert_eq!(world.blocks().count(), 3);
+    }
+
+    #[test]
+    fn every_example_file_is_read() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("example_nbt");
+        for entry in fs::read_dir(examples).unwrap() {
+            let path = entry.unwrap().path();
+            if let Err(err) = load(&path) {
+                panic!("{}: {err}", path.display());
+            }
+        }
     }
 
     #[test]

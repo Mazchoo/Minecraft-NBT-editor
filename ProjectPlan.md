@@ -653,10 +653,13 @@ exporting it without edits gives a byte-identical file.
     uses. A file with `palettes` gets the added states in each of them.
 *   **Size.** The file's `size`, enlarged to cover every block.
 *   **Positions.** Start at zero. Blocks below zero on an axis move the whole structure, entities
-    included, up that axis.
+    included, up that axis. How far is written in the `nbt_editor_offset` tag (three integers),
+    which Minecraft ignores. An import moves the blocks back by it, so cells below zero stay
+    where they were. A structure is never moved by less than its file was.
 *   **Compression.** gzip as Minecraft writes it: zlib level 6, no time or file name in the
     header. `flate2` uses the C zlib backend for this.
-*   **Module:** `src/export/nbt.rs`.
+*   **Module:** `src/export/nbt.rs`. The keys of the tags the editor adds to the file are in
+    `src/custom_export_keys.rs`.
 
 ### 6.10. OBJ Export
 

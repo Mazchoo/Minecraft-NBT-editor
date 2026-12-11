@@ -16,6 +16,11 @@
 //!
 //! The palette entry of such a block is chosen on every export, so it is
 //! not copied from the file.
+//!
+//! Positions in a structure start at zero, so a world with blocks below
+//! zero on an axis is written moved up that axis. How far is written in the
+//! `nbt_editor_offset` tag, which Minecraft also ignores, and an import moves
+//! the blocks back.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -26,15 +31,17 @@ use flate2::{Compression, GzBuilder};
 use glam::IVec3;
 
 use crate::constants::{
-    BLOCK_ENTITY_TAG, BLOCK_POS_TAG, BLOCK_STATE_TAG, EDITOR_STATE_INDEX_TAG,
-    ENTITY_BLOCK_POS_TAG, ENTITY_POS_TAG, EXPORT_DATA_VERSION, PALETTE_NAME_TAG,
-    PALETTE_PROPERTIES_TAG, STRUCTURE_BLOCKS_TAG, STRUCTURE_DATA_VERSION_TAG,
-    STRUCTURE_EDITOR_STATES_TAG, STRUCTURE_ENTITIES_TAG, STRUCTURE_PALETTE_TAG,
+    BLOCK_ENTITY_TAG, BLOCK_POS_TAG, BLOCK_STATE_TAG, ENTITY_BLOCK_POS_TAG, ENTITY_POS_TAG,
+    EXPORT_DATA_VERSION, PALETTE_NAME_TAG, PALETTE_PROPERTIES_TAG, STRUCTURE_BLOCKS_TAG,
+    STRUCTURE_DATA_VERSION_TAG, STRUCTURE_ENTITIES_TAG, STRUCTURE_PALETTE_TAG,
     STRUCTURE_PALETTES_TAG, STRUCTURE_SIZE_TAG,
 };
+use crate::custom_export_keys::{
+    EDITOR_STATE_PALETTE_INDEX_TAG, STRUCTURE_EDITOR_OFFSET_TAG, STRUCTURE_EDITOR_STATES_TAG,
+};
 use crate::import::nbt::{
-    StructureError, block_entries, block_state, has_several_palettes, is_air, palette_entries,
-    read_block,
+    StructureError, block_entries, block_state, editor_offset, has_several_palettes, is_air,
+    palette_entries, read_block,
 };
 use crate::block_models::ModelLibrary;
 use crate::models::{Block, BlockType};
@@ -208,14 +215,20 @@ fn to_document_as(
     };
 
     // Structure positions start at zero. Blocks placed below that move the
-    // whole structure up.
+    // whole structure up, never by less than the file was moved, so the
+    // cells it covers stay covered.
+    let source_shift = editor_offset(root)?;
     let bounds = world.bounds();
-    let shift = bounds.map_or(IVec3::ZERO, |(min, _)| (-min).max(IVec3::ZERO));
+    let shift = bounds
+        .map_or(IVec3::ZERO, |(min, _)| -min)
+        .max(source_shift)
+        .max(IVec3::ZERO);
 
     let mut cells: HashMap<IVec3, u32> = world.blocks().collect();
     let mut blocks = List::new();
     for (index, entry) in block_entries(root)?.iter().enumerate() {
-        let (cell, was) = read_block(index, entry, source_palette_len)?;
+        let (pos, was) = read_block(index, entry, source_palette_len)?;
+        let cell = pos - source_shift;
         let now = cells.remove(&cell);
         // The world leaves air cells empty; they stay in the file until a
         // block takes their place.
@@ -292,7 +305,7 @@ fn to_document_as(
         if block_state(entry)? != **state {
             let mut entry = palette_tag(state);
             let fields = entry.as_compound_mut().expect("palette_tag makes one");
-            fields.set(EDITOR_STATE_INDEX_TAG, Tag::Int(index as i32));
+            fields.set(EDITOR_STATE_PALETTE_INDEX_TAG, Tag::Int(index as i32));
             editor_states.push(entry);
         }
     }
@@ -303,14 +316,22 @@ fn to_document_as(
     }
 
     // Never smaller than the file's size, so its empty margins are kept.
-    let mut size = size_of(root);
+    let mut size = size_of(root) - source_shift + shift;
     if let Some((_, max)) = bounds {
         size = size.max(max + shift + IVec3::ONE);
     }
     root.set(STRUCTURE_SIZE_TAG, pos_tag(size));
 
-    if shift != IVec3::ZERO {
-        shift_entities(root, shift);
+    // The file's entities are where its own shift put them.
+    if shift != source_shift {
+        shift_entities(root, shift - source_shift);
+    }
+
+    // The shift is written down so that an import can undo it.
+    if shift == IVec3::ZERO {
+        root.remove(STRUCTURE_EDITOR_OFFSET_TAG);
+    } else {
+        root.set(STRUCTURE_EDITOR_OFFSET_TAG, pos_tag(shift));
     }
     Ok(document)
 }
@@ -529,7 +550,7 @@ mod tests {
             "nbt_editor_states": [{
                 "Name": "minecraft:oak_wall_sign",
                 "Properties": { "editor_turn": "up_east" },
-                "index": 1,
+                "palette_index": 1,
             }],
         }));
         let east = |_: &BlockState| {
@@ -666,6 +687,80 @@ mod tests {
                     { "state": 0, "pos": [0, 0, 0] },
                 ],
                 "entities": [{ "pos": [0.5, 2.0, 0.5], "blockPos": [0, 2, 0], "nbt": {} }],
+                "nbt_editor_offset": [0, 2, 0],
+            })
+        );
+    }
+
+    #[test]
+    fn blocks_below_zero_come_back_where_they_were() {
+        let mut world = World::new();
+        world.place(IVec3::new(-3, -1, -2), &state("stone"));
+        world.place(IVec3::new(1, 0, 4), &state("dirt"));
+        let file = to_bytes(&world, None).unwrap();
+        let fastnbt::Value::Compound(root) = export(&world, None) else {
+            panic!("not a compound");
+        };
+        assert_eq!(root["size"], nbt!([5, 2, 7]));
+        assert_eq!(root["nbt_editor_offset"], nbt!([3, 1, 2]));
+
+        let Imported {
+            mut world,
+            document,
+        } = from_bytes(&file).unwrap();
+        assert_eq!(world.get(IVec3::new(-3, -1, -2)), Some(&state("stone")));
+        assert_eq!(world.get(IVec3::new(1, 0, 4)), Some(&state("dirt")));
+        // Exported again unchanged, the file is the same.
+        assert_eq!(to_bytes(&world, Some(&document)).unwrap(), file);
+
+        // A block placed lower still moves the structure further, and the
+        // file's own blocks with it.
+        world.place(IVec3::new(-3, -4, -2), &state("stone"));
+        let again = from_bytes(&to_bytes(&world, Some(&document)).unwrap()).unwrap();
+        assert_eq!(again.world.blocks().count(), 3);
+        for cell in [IVec3::new(-3, -1, -2), IVec3::new(-3, -4, -2)] {
+            assert_eq!(again.world.get(cell), Some(&state("stone")));
+        }
+        assert_eq!(again.world.get(IVec3::new(1, 0, 4)), Some(&state("dirt")));
+
+        // With the blocks below zero gone the structure stays where the file
+        // has it, so the cells the file covers are still covered.
+        world.remove(IVec3::new(-3, -4, -2));
+        world.remove(IVec3::new(-3, -1, -2));
+        let fastnbt::Value::Compound(root) = export(&world, Some(&document)) else {
+            panic!("not a compound");
+        };
+        assert_eq!(root["size"], nbt!([5, 2, 7]));
+        assert_eq!(root["nbt_editor_offset"], nbt!([3, 1, 2]));
+        assert_eq!(root["blocks"], nbt!([{ "state": 1, "pos": [4, 1, 6] }]));
+    }
+
+    #[test]
+    fn entities_move_with_a_structure_that_is_moved_further() {
+        let Imported {
+            mut world,
+            document,
+        } = import(nbt!({
+            "size": [1, 2, 1],
+            "palette": [{ "Name": "minecraft:stone" }],
+            "blocks": [{ "pos": [0, 0, 0], "state": 0 }, { "pos": [0, 1, 0], "state": 0 }],
+            "entities": [{ "pos": [0.5, 1.0, 0.5], "blockPos": [0, 1, 0], "nbt": {} }],
+            "nbt_editor_offset": [0, 1, 0],
+        }));
+        assert_eq!(world.bounds(), Some((IVec3::new(0, -1, 0), IVec3::ZERO)));
+        world.place(IVec3::new(0, -3, 0), &state("stone"));
+        assert_eq!(
+            export(&world, Some(&document)),
+            nbt!({
+                "size": [1, 4, 1],
+                "palette": [{ "Name": "minecraft:stone" }],
+                "blocks": [
+                    { "pos": [0, 2, 0], "state": 0 },
+                    { "pos": [0, 3, 0], "state": 0 },
+                    { "state": 0, "pos": [0, 0, 0] },
+                ],
+                "entities": [{ "pos": [0.5, 3.0, 0.5], "blockPos": [0, 3, 0], "nbt": {} }],
+                "nbt_editor_offset": [0, 3, 0],
             })
         );
     }

@@ -221,16 +221,6 @@ pub const STRUCTURE_ENTITIES_TAG: &str = "entities";
 /// Structure file tag: the Minecraft data version the file was saved by.
 pub const STRUCTURE_DATA_VERSION_TAG: &str = "DataVersion";
 
-/// Structure file tag the editor adds: the states of palette entries as the
-/// editor holds them, for each one the palette cannot hold as it is, such as
-/// a block turned in a way Minecraft has no blockstate for. The palette holds
-/// the nearest state Minecraft has; an import puts these back. Minecraft
-/// ignores the tag.
-pub const STRUCTURE_EDITOR_STATES_TAG: &str = "nbt_editor_states";
-
-/// Editor state tag: the index of the palette entry the state is for.
-pub const EDITOR_STATE_INDEX_TAG: &str = "index";
-
 /// Palette entry tag: the namespaced block id.
 pub const PALETTE_NAME_TAG: &str = "Name";
 
