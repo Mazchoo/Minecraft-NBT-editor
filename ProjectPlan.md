@@ -725,9 +725,10 @@ There are also layers to classify blocks and entities and determine individual b
 
 ## Open Issues
 
-- Add view menu with Q button and brightness and hue adjustment
-- Pasting highlights the blocks just pasted
+- View should allow adjustment of gamma
+- Ctrl + F on a selection provides a menu for flip axis and offset
 - Selection can be flipped and rotated around median
 - Support mods block import
 - Importing pushes by blocks below y = 0, investigate and fix
 - Add a select all functionality
+- Resources need to use a namespace folder and not just one folder

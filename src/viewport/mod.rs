@@ -299,7 +299,17 @@ impl Viewport {
             } else if response.clicked()
                 && let Some(origin) = paste_origin
             {
-                history.execute(world, PasteBlocks::new(self.selection.pasted_at(origin)));
+                // The selection moves to the blocks the paste places: the
+                // cells it fills, not the occupied ones it leaves alone.
+                let blocks = self.selection.pasted_at(origin);
+                let placed: Vec<IVec3> = blocks
+                    .iter()
+                    .map(|(cell, _)| *cell)
+                    .filter(|cell| !world.is_occupied(*cell))
+                    .collect();
+                if history.execute(world, PasteBlocks::new(blocks)) {
+                    self.selection.replace(placed);
+                }
                 self.selection.end_paste();
             }
         }

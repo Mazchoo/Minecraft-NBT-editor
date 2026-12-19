@@ -76,6 +76,13 @@ impl Selection {
         }
     }
 
+    /// Makes `cells` the whole selection.
+    pub fn replace(&mut self, cells: impl IntoIterator<Item = IVec3>) {
+        self.cells.clear();
+        self.cells.extend(cells);
+        self.refresh_frames();
+    }
+
     pub fn is_empty(&self) -> bool {
         self.cells.is_empty()
     }
@@ -227,6 +234,14 @@ mod tests {
         selection.pick(Some(IVec3::ZERO), false);
         selection.add([IVec3::X, IVec3::ZERO, IVec3::Y]);
         assert_eq!(selected(&selection), [[0, 0, 0], [0, 1, 0], [1, 0, 0]]);
+    }
+
+    #[test]
+    fn replacing_the_selection_drops_what_was_selected() {
+        let mut selection = Selection::new();
+        selection.pick(Some(IVec3::ZERO), false);
+        selection.replace([IVec3::X, IVec3::Y]);
+        assert_eq!(selected(&selection), [[0, 1, 0], [1, 0, 0]]);
     }
 
     #[test]
