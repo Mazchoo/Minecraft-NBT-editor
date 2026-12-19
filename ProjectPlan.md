@@ -727,7 +727,8 @@ There are also layers to classify blocks and entities and determine individual b
 
 - View should allow adjustment of gamma
 - Ctrl + F on a selection provides a menu for flip axis and offset
-- Selection can be flipped and rotated around median
+- Placing a block (stairs shows a bug) should place the most basic block first
+- Right clicking on a variant should go backwards in the cycle
 - Support mods block import
 - Importing pushes by blocks below y = 0, investigate and fix
 - Add a select all functionality
