@@ -33,8 +33,19 @@ pub fn handle_input(
 
         // WASD: pan the camera focus in its horizontal plane.
         // Space/Shift: move it up/down.
-        let (dt, keys, shift) =
-            ui.input(|i| (i.stable_dt.min(0.1), i.keys_down.clone(), i.modifiers.shift));
+        // With Ctrl held the keys are shortcuts, such as Ctrl+A, and do not
+        // move the camera.
+        let (dt, mut keys, shift, command) = ui.input(|i| {
+            (
+                i.stable_dt.min(0.1),
+                i.keys_down.clone(),
+                i.modifiers.shift,
+                i.modifiers.command,
+            )
+        });
+        if command {
+            keys.clear();
+        }
         let mut pan = Vec3::ZERO;
         if keys.contains(&egui::Key::W) {
             pan.z += 1.0;

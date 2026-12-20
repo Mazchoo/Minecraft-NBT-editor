@@ -233,6 +233,14 @@ impl Viewport {
         self.selection.clear();
     }
 
+    /// Selects every block in `world`. A shape the Select tool is setting
+    /// out is dropped.
+    pub fn select_all(&mut self, world: &World) {
+        self.select_shape = None;
+        self.selection
+            .replace(world.blocks().map(|(cell, _)| cell));
+    }
+
     /// Returns the camera to the view it starts with.
     pub fn reset_view(&mut self) {
         self.camera = Camera::default();
