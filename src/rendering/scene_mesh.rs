@@ -287,38 +287,38 @@ mod tests {
         fs::write(
             dir.join(crate::constants::MODELS_MANIFEST_FILE),
             r##"{
-                "cube": {
+                "minecraft:block/cube": {
                     "file_name": "cube.json",
                     "parent": null,
                     "textures": {},
-                    "elements_from": "cube"
+                    "elements_from": "minecraft:block/cube"
                 },
-                "cube_all": {
+                "minecraft:block/cube_all": {
                     "file_name": "cube_all.json",
-                    "parent": "cube",
+                    "parent": "minecraft:block/cube",
                     "textures": {
                         "down": "#all", "east": "#all", "north": "#all", "particle": "#all",
                         "south": "#all", "up": "#all", "west": "#all"
                     },
-                    "elements_from": "cube"
+                    "elements_from": "minecraft:block/cube"
                 },
-                "stone": {
+                "minecraft:block/stone": {
                     "file_name": "stone.json",
-                    "parent": "cube_all",
-                    "textures": { "all": "stone" },
-                    "elements_from": "cube"
+                    "parent": "minecraft:block/cube_all",
+                    "textures": { "all": "minecraft:block/stone" },
+                    "elements_from": "minecraft:block/cube"
                 },
-                "glass": {
+                "minecraft:block/glass": {
                     "file_name": "glass.json",
-                    "parent": "cube_all",
-                    "textures": { "all": "glass" },
-                    "elements_from": "cube"
+                    "parent": "minecraft:block/cube_all",
+                    "textures": { "all": "minecraft:block/glass" },
+                    "elements_from": "minecraft:block/cube"
                 },
-                "oak_leaves": {
+                "minecraft:block/oak_leaves": {
                     "file_name": "oak_leaves.json",
-                    "parent": "cube_all",
-                    "textures": { "all": "oak_leaves" },
-                    "elements_from": "cube"
+                    "parent": "minecraft:block/cube_all",
+                    "textures": { "all": "minecraft:block/oak_leaves" },
+                    "elements_from": "minecraft:block/cube"
                 }
             }"##,
         )
@@ -326,9 +326,9 @@ mod tests {
         fs::write(
             dir.join(crate::constants::TEXTURES_MANIFEST_FILE),
             r#"{
-                "stone": { "file_name": "stone.png", "format": "png", "has_alpha": false },
-                "glass": { "file_name": "glass.png", "format": "png", "has_alpha": true },
-                "oak_leaves": { "file_name": "oak_leaves.png", "format": "png", "has_alpha": true }
+                "minecraft:block/stone": { "file_name": "stone.png", "format": "png", "has_alpha": false },
+                "minecraft:block/glass": { "file_name": "glass.png", "format": "png", "has_alpha": true },
+                "minecraft:block/oak_leaves": { "file_name": "oak_leaves.png", "format": "png", "has_alpha": true }
             }"#,
         )
         .unwrap();
@@ -470,7 +470,7 @@ mod tests {
                 .unwrap();
             fs::write(
                 dir.join(crate::constants::TEXTURES_MANIFEST_FILE),
-                r#"{ "stone": { "file_name": "stone.png", "format": "png", "has_alpha": false } }"#,
+                r#"{ "minecraft:block/stone": { "file_name": "stone.png", "format": "png", "has_alpha": false } }"#,
             )
             .unwrap();
             let textures = TextureLibrary::from_paths(&dir, &path);

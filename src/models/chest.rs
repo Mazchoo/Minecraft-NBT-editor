@@ -210,10 +210,10 @@ mod tests {
         assert!(close(min, [7.0, 7.0, 15.0]) && close(max, [9.0, 11.0, 16.0]));
 
         let front = elements[0].faces()[Face::South.index()].as_ref().unwrap();
-        assert_eq!(front.texture(), "chest_normal_base_south");
+        assert_eq!(front.texture(), "minecraft:entity/chest_normal_base_south");
         assert_eq!(front.uv(), [14.0, 10.0, 0.0, 0.0]);
         let top = elements[1].faces()[Face::Up.index()].as_ref().unwrap();
-        assert_eq!(top.texture(), "chest_normal_lid_up");
+        assert_eq!(top.texture(), "minecraft:entity/chest_normal_lid_up");
         assert_eq!(top.uv(), [0.0, 14.0, 14.0, 0.0]);
         // The inside is never drawn.
         assert!(elements[0].faces()[Face::Up.index()].is_none());
@@ -247,7 +247,7 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .texture(),
-            "chest_trapped_left_base_east"
+            "minecraft:entity/chest_trapped_left_base_east"
         );
 
         let right = ChestKind::Trapped.elements(&props(&[("facing", "south"), ("type", "right")]));
@@ -265,7 +265,7 @@ mod tests {
     fn ender_chest_ignores_type() {
         let elements = ChestKind::Ender.elements(&props(&[("type", "left")]));
         let face = elements[0].faces()[Face::West.index()].as_ref().unwrap();
-        assert_eq!(face.texture(), "chest_ender_base_west");
+        assert_eq!(face.texture(), "minecraft:entity/chest_ender_base_west");
     }
 
     #[test]
@@ -274,16 +274,37 @@ mod tests {
         // Three boxes of six faces, less base top, lid underside and lock back.
         assert_eq!(tiles.len(), 15);
         let region = |key: &str| tiles.iter().find(|tile| tile.key == key).unwrap().region;
-        assert_eq!(region("chest_normal_lid_up"), [28, 0, 14, 14]);
-        assert_eq!(region("chest_normal_lid_south"), [42, 14, 14, 5]);
-        assert_eq!(region("chest_normal_base_down"), [14, 19, 14, 14]);
-        assert_eq!(region("chest_normal_base_west"), [0, 33, 14, 10]);
-        assert_eq!(region("chest_normal_lock_south"), [4, 1, 2, 4]);
+        assert_eq!(
+            region("minecraft:entity/chest_normal_lid_up"),
+            [28, 0, 14, 14]
+        );
+        assert_eq!(
+            region("minecraft:entity/chest_normal_lid_south"),
+            [42, 14, 14, 5]
+        );
+        assert_eq!(
+            region("minecraft:entity/chest_normal_base_down"),
+            [14, 19, 14, 14]
+        );
+        assert_eq!(
+            region("minecraft:entity/chest_normal_base_west"),
+            [0, 33, 14, 10]
+        );
+        assert_eq!(
+            region("minecraft:entity/chest_normal_lock_south"),
+            [4, 1, 2, 4]
+        );
 
         let tiles = ChestHalf::from_atlas("normal_left").tiles("normal_left");
         assert_eq!(tiles.len(), 12);
         let region = |key: &str| tiles.iter().find(|tile| tile.key == key).unwrap().region;
-        assert_eq!(region("chest_normal_left_base_south"), [43, 33, 15, 10]);
-        assert_eq!(region("chest_normal_left_lock_south"), [3, 1, 1, 4]);
+        assert_eq!(
+            region("minecraft:entity/chest_normal_left_base_south"),
+            [43, 33, 15, 10]
+        );
+        assert_eq!(
+            region("minecraft:entity/chest_normal_left_lock_south"),
+            [3, 1, 1, 4]
+        );
     }
 }

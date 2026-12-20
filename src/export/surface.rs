@@ -14,6 +14,7 @@ use crate::block_models::ModelLibrary;
 use crate::constants::{MODEL_MISSING_MATERIAL_NAME, MODEL_SIDE_TOLERANCE, MODEL_UNITS_PER_BLOCK};
 use crate::models::{Block, Face};
 use crate::rendering::{BlockMesh, BlockVertex};
+use crate::resource_id::short_name;
 use crate::textures::TextureLibrary;
 use crate::world::World;
 
@@ -247,15 +248,15 @@ impl SurfaceModel {
         self.materials[material].faces.push(corners);
     }
 
-    /// A distinct name for each material: its texture key, followed by the
-    /// tint when it has one.
+    /// A distinct name for each material: the file stem of its texture,
+    /// after the texture's namespace when that is not `minecraft`, followed
+    /// by the tint when it has one.
     pub(super) fn material_names(&self) -> Vec<String> {
         let mut taken = HashSet::new();
         self.materials
             .iter()
             .map(|material| {
-                let mut name: String = material
-                    .texture
+                let mut name: String = short_name(&material.texture)
                     .chars()
                     .map(|c| {
                         if c.is_ascii_alphanumeric() || c == '-' {
@@ -389,9 +390,10 @@ pub(super) mod fixtures {
         .unwrap();
         let model = |name: &str, file: &str, texture: &str| {
             format!(
-                r#""{name}": {{
+                r#""minecraft:block/{name}": {{
                     "file_name": "{file}.json", "parent": null,
-                    "textures": {{ "all": "{texture}" }}, "elements_from": "{file}"
+                    "textures": {{ "all": "minecraft:block/{texture}" }},
+                    "elements_from": "minecraft:block/{file}"
                 }}"#
             )
         };
@@ -410,8 +412,8 @@ pub(super) mod fixtures {
         fs::write(
             dir.join(crate::constants::TEXTURES_MANIFEST_FILE),
             r#"{
-                "stone": { "file_name": "stone.png", "format": "png", "has_alpha": false },
-                "glass": { "file_name": "glass.png", "format": "png", "has_alpha": true }
+                "minecraft:block/stone": { "file_name": "stone.png", "format": "png", "has_alpha": false },
+                "minecraft:block/glass": { "file_name": "glass.png", "format": "png", "has_alpha": true }
             }"#,
         )
         .unwrap();

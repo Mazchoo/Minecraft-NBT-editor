@@ -243,22 +243,26 @@ mod tests {
         let dir = temp_dir("library-load");
         let missing_path = dir.join("missing.png");
         write_png(&missing_path, [255, 0, 255, 255]);
-        write_png(&dir.join("stone.png"), [80, 80, 80, 255]);
+        fs::create_dir_all(dir.join("minecraft/block")).unwrap();
+        write_png(&dir.join("minecraft/block/stone.png"), [80, 80, 80, 255]);
         fs::write(
             dir.join(crate::constants::TEXTURES_MANIFEST_FILE),
             r#"{
-                "stone": { "file_name": "stone.png", "format": "png", "has_alpha": false }
+                "minecraft:block/stone": {
+                    "file_name": "minecraft/block/stone.png", "format": "png", "has_alpha": false
+                }
             }"#,
         )
         .unwrap();
 
         let library = TextureLibrary::from_paths(&dir, &missing_path);
         assert_eq!(library.len(), 1);
-        assert!(!library.get_record("stone").unwrap().has_alpha());
+        let stone = "minecraft:block/stone";
+        assert!(!library.get_record(stone).unwrap().has_alpha());
 
-        let pixels = library.get("stone");
+        let pixels = library.get(stone);
         assert_eq!(pixels.get_pixel(0, 0).0, [80, 80, 80, 255]);
-        assert!(Arc::ptr_eq(&pixels, &library.get("stone")));
+        assert!(Arc::ptr_eq(&pixels, &library.get(stone)));
 
         fs::remove_dir_all(dir).ok();
     }
@@ -272,8 +276,12 @@ mod tests {
         fs::write(
             dir.join(crate::constants::TEXTURES_MANIFEST_FILE),
             r#"{
-                "stone": { "file_name": "stone.png", "format": "png", "has_alpha": false },
-                "gone": { "file_name": "gone.png", "format": "png", "has_alpha": false }
+                "minecraft:block/stone": {
+                    "file_name": "stone.png", "format": "png", "has_alpha": false
+                },
+                "minecraft:block/gone": {
+                    "file_name": "gone.png", "format": "png", "has_alpha": false
+                }
             }"#,
         )
         .unwrap();
@@ -284,8 +292,8 @@ mod tests {
         assert_eq!(
             files,
             [
-                ("gone".to_owned(), dir.join("gone.png")),
-                ("stone".to_owned(), dir.join("stone.png")),
+                ("minecraft:block/gone".to_owned(), dir.join("gone.png")),
+                ("minecraft:block/stone".to_owned(), dir.join("stone.png")),
             ]
         );
         // The unreadable file is skipped, not replaced by the fallback.
@@ -298,7 +306,10 @@ mod tests {
         library.apply_preloaded(decoded);
         fs::remove_dir_all(dir).ok();
 
-        assert_eq!(library.get("stone").get_pixel(0, 0).0, [80, 80, 80, 255]);
+        assert_eq!(
+            library.get("minecraft:block/stone").get_pixel(0, 0).0,
+            [80, 80, 80, 255]
+        );
     }
 
     #[test]
@@ -364,7 +375,10 @@ mod tests {
                 .join(crate::constants::TEXTURES_MANIFEST_FILE)
                 .is_file()
         );
-        assert_eq!(library.get("stone").get_pixel(0, 0).0, [10, 20, 30, 255]);
+        assert_eq!(
+            library.get("minecraft:block/stone").get_pixel(0, 0).0,
+            [10, 20, 30, 255]
+        );
 
         fs::remove_dir_all(dir).ok();
     }

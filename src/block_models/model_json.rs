@@ -54,37 +54,9 @@ fn default_true() -> bool {
     true
 }
 
-/// Reduces a Minecraft asset id to its file stem.
-///
-/// `minecraft:block/cube_column` and `block/cube_column` both become `cube_column`.
-/// `#slot` indirections are returned unchanged.
-pub(crate) fn asset_stem(id: &str) -> String {
-    if id.starts_with('#') {
-        return id.to_owned();
-    }
-    let path = id.rsplit_once(':').map(|(_, rest)| rest).unwrap_or(id);
-    path.rsplit_once('/')
-        .map(|(_, name)| name)
-        .unwrap_or(path)
-        .to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn asset_stem_strips_namespace_and_block_prefix() {
-        assert_eq!(asset_stem("minecraft:block/cube_column"), "cube_column");
-        assert_eq!(asset_stem("block/cube_column"), "cube_column");
-        assert_eq!(asset_stem("cube_column"), "cube_column");
-        assert_eq!(asset_stem("minecraft:quartz_pillar"), "quartz_pillar");
-        assert_eq!(asset_stem("#all"), "#all");
-        assert_eq!(
-            asset_stem("minecraft:block/quartz_pillar_top"),
-            "quartz_pillar_top"
-        );
-    }
 
     #[test]
     fn model_file_deserializes_parent_textures_and_elements() {

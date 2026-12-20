@@ -11,4 +11,3 @@ pub use library::{ModelFiles, ModelLibrary};
 pub use library::{ResolvedBlock, ResolvedElement, ResolvedFace, ResolvedPart};
 #[allow(unused_imports)]
 pub use model_json::ModelRotation;
-pub(crate) use model_json::asset_stem;

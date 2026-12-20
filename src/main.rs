@@ -14,6 +14,7 @@ mod modals;
 mod models;
 mod nbt;
 mod rendering;
+mod resource_id;
 mod shapes;
 mod textures;
 mod transactions;

@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Cursor, Write};
@@ -8,21 +7,26 @@ use image::RgbaImage;
 
 use crate::config::Config;
 use crate::constants::{
-    END_PORTAL_SKY_TEXTURE, END_PORTAL_STARS_TEXTURE, END_PORTAL_SURFACE_TEXTURE,
-    ENTITY_TEXTURE_DIR,
+    BLOCK_ASSET_DIR, DEFAULT_NAMESPACE, END_PORTAL_SKY_TEXTURE, END_PORTAL_STARS_TEXTURE,
+    END_PORTAL_SURFACE_TEXTURE, ENTITY_TEXTURE_DIR, TEXTURES_MANIFEST_FILE,
 };
 use crate::models::end_portal::bake_surface;
 use crate::models::entity_model::{EntityAtlas, entity_atlas};
 use crate::textures::{ImageFormat, Texture, inspect_alpha};
 
-use super::{JarError, for_each_jar_file};
+use super::{
+    AssetPath, CacheEntry, JarError, for_each_jar_file, remove_stale_files, write_cache_file,
+};
 
-/// Extracts `assets/{namespace}/textures/block/*.{png,bmp,jpg}` into `cache_dir`,
+/// Extension of the textures the editor makes itself.
+const PNG_EXTENSION: &str = "png";
+
+/// Extracts `assets/{namespace}/textures/block/**/*.{png,bmp,jpg}` into `cache_dir`,
 /// plus the tiles cut from the entity atlases the editor draws blocks from and
 /// the end portal surface baked from its star and sky textures.
 ///
-/// Each block texture is written under its original file name. The returned map is keyed
-/// by file stem (e.g. `glass`).
+/// Each block texture is written to `{namespace}/block/...`, as in the jar. The
+/// returned map is keyed by texture id (e.g. `minecraft:block/glass`).
 pub fn extract_from_jar(
     jar_path: &Path,
     cache_dir: &Path,
@@ -35,10 +39,10 @@ pub fn extract_from_jar(
             textures.extend(ingest_entity_atlas(cache_dir, &path, &atlas, &bytes));
         }
         end_portal.offer(name, &bytes);
-        let Some((file_name, format)) = match_block_texture(name) else {
+        let Some((entry, format)) = match_block_texture(name) else {
             return;
         };
-        if let Some((key, texture)) = ingest_texture(cache_dir, file_name, format, &bytes) {
+        if let Some((key, texture)) = ingest_texture(cache_dir, entry, format, &bytes) {
             textures.insert(key, texture);
         }
     })?;
@@ -47,20 +51,19 @@ pub fn extract_from_jar(
     Ok(textures)
 }
 
-/// Writes a matched texture into `cache_dir` and returns `(stem, record)`.
+/// Writes a matched texture into `cache_dir` and returns `(key, record)`.
 pub(crate) fn ingest_texture(
     cache_dir: &Path,
-    file_name: String,
+    entry: CacheEntry,
     format: ImageFormat,
     bytes: &[u8],
 ) -> Option<(String, Texture)> {
-    let dest = cache_dir.join(&file_name);
-    if let Err(err) = fs::write(&dest, bytes) {
-        log::warn!("failed to write {}: {err}", dest.display());
+    let CacheEntry { key, file_name } = entry;
+    if let Err(err) = write_cache_file(cache_dir, &file_name, bytes) {
+        log::warn!("failed to write {file_name} to the texture cache: {err}");
         return None;
     }
     let has_alpha = inspect_alpha(bytes, format);
-    let key = file_stem(&file_name);
     Some((key, Texture::new(file_name, format, has_alpha)))
 }
 
@@ -77,12 +80,18 @@ pub(crate) fn import_into_cache(
     Ok(textures)
 }
 
-/// Matches `assets/{namespace}/textures/block/{file}.{png|bmp|jpg}`.
-pub(crate) fn match_block_texture(entry_name: &str) -> Option<(String, ImageFormat)> {
-    match_texture(entry_name, &["block"])
+/// Matches `assets/{namespace}/textures/block/{path}.{png|bmp|jpg}`, at any
+/// depth under `block/`: the texture `{namespace}:block/{path}`.
+pub(crate) fn match_block_texture(entry_name: &str) -> Option<(CacheEntry, ImageFormat)> {
+    let asset = AssetPath::parse(entry_name, "textures")?;
+    if !asset.is_in(BLOCK_ASSET_DIR) {
+        return None;
+    }
+    let format = ImageFormat::from_extension(&asset.extension)?;
+    Some((asset.cache_entry(), format))
 }
 
-/// Matches `assets/{namespace}/textures/entity/{path}.png` when it is an
+/// Matches `assets/minecraft/textures/entity/{path}.png` when it is an
 /// atlas the editor cuts into tiles, returning the path under `textures/`
 /// (`entity/chest/normal_left`) and the atlas.
 pub(crate) fn match_entity_atlas(entry_name: &str) -> Option<(String, EntityAtlas)> {
@@ -94,21 +103,12 @@ pub(crate) fn match_entity_atlas(entry_name: &str) -> Option<(String, EntityAtla
     Some((path, atlas))
 }
 
-/// The path under `textures/`, without extension, of
-/// `assets/{namespace}/textures/{path}.png`.
+/// The path under `textures/`, without extension, of the vanilla texture
+/// `assets/minecraft/textures/{path}.png`. The textures the editor draws
+/// vanilla's blocks from are never taken from another namespace.
 fn texture_path(entry_name: &str) -> Option<String> {
-    let name = entry_name.replace('\\', "/");
-    let mut parts = name.splitn(4, '/');
-    let (assets, namespace, textures, rest) =
-        (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-    if assets != "assets" || namespace.is_empty() || textures != "textures" {
-        return None;
-    }
-    let path = rest.strip_suffix(".png")?;
-    if path.contains("..") {
-        return None;
-    }
-    Some(path.to_owned())
+    let asset = AssetPath::parse(entry_name, "textures")?;
+    (asset.namespace == DEFAULT_NAMESPACE && asset.extension == "png").then_some(asset.path)
 }
 
 /// The jar entries the end portal surface is baked from, gathered during a
@@ -169,41 +169,10 @@ fn ingest_end_portal_surface(
     }
     ingest_texture(
         cache_dir,
-        format!("{END_PORTAL_SURFACE_TEXTURE}.png"),
+        CacheEntry::new(END_PORTAL_SURFACE_TEXTURE.to_owned(), PNG_EXTENSION),
         ImageFormat::Png,
         &encoded,
     )
-}
-
-/// Matches an image file directly inside `assets/{namespace}/textures/{dirs}/`.
-fn match_texture(entry_name: &str, dirs: &[&str]) -> Option<(String, ImageFormat)> {
-    let name = if entry_name.contains('\\') {
-        Cow::Owned(entry_name.replace('\\', "/"))
-    } else {
-        Cow::Borrowed(entry_name)
-    };
-    let mut parts = name.split('/');
-    let assets = parts.next()?;
-    let namespace = parts.next()?;
-    let textures = parts.next()?;
-    if assets != "assets" || textures != "textures" {
-        return None;
-    }
-    for dir in dirs {
-        if parts.next()? != *dir {
-            return None;
-        }
-    }
-    let file = parts.next()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    if namespace.is_empty() || file.is_empty() || file.contains("..") {
-        return None;
-    }
-    let (_, ext) = file.rsplit_once('.')?;
-    let format = ImageFormat::from_extension(ext)?;
-    Some((file.to_owned(), format))
 }
 
 /// Cuts the entity texture at `path` into one tile per drawn box face and
@@ -242,7 +211,7 @@ pub(crate) fn ingest_entity_atlas(
         }
         textures.extend(ingest_texture(
             cache_dir,
-            format!("{}.png", tile.key),
+            CacheEntry::new(tile.key.clone(), PNG_EXTENSION),
             ImageFormat::Png,
             &encoded,
         ));
@@ -252,46 +221,7 @@ pub(crate) fn ingest_entity_atlas(
 
 pub(crate) fn remove_stale_cache_files(cache_dir: &Path, textures: &HashMap<String, Texture>) {
     let keep: HashSet<&str> = textures.values().map(Texture::file_name).collect();
-    let entries = match fs::read_dir(cache_dir) {
-        Ok(entries) => entries,
-        Err(err) => {
-            log::warn!(
-                "could not list cache directory {}: {err}",
-                cache_dir.display()
-            );
-            return;
-        }
-    };
-    for entry in entries {
-        let Ok(entry) = entry else {
-            continue;
-        };
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        if name == crate::constants::TEXTURES_MANIFEST_FILE || keep.contains(name) {
-            continue;
-        }
-        if let Err(err) = fs::remove_file(&path) {
-            log::warn!(
-                "failed to remove stale cache file {}: {err}",
-                path.display()
-            );
-        }
-    }
-}
-
-fn file_stem(file_name: &str) -> String {
-    Path::new(file_name)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .filter(|stem| !stem.is_empty())
-        .unwrap_or(file_name)
-        .to_owned()
+    remove_stale_files(cache_dir, &keep, &[TEXTURES_MANIFEST_FILE]);
 }
 
 pub(crate) fn write_manifest(
@@ -341,18 +271,26 @@ mod tests {
 
     #[test]
     fn match_block_texture_accepts_client_layout() {
-        let (name, format) =
+        let (entry, format) =
             match_block_texture("assets/minecraft/textures/block/glass.png").unwrap();
-        assert_eq!(name, "glass.png");
+        assert_eq!(entry.key, "minecraft:block/glass");
+        assert_eq!(entry.file_name, "minecraft/block/glass.png");
         assert_eq!(format, ImageFormat::Png);
         assert!(match_block_texture("assets/minecraft/models/block/glass.json").is_none());
-        assert!(match_block_texture("assets/minecraft/textures/block/sub/glass.png").is_none());
         assert!(match_block_texture("assets/minecraft/textures/item/stick.png").is_none());
         assert!(match_block_texture("assets/minecraft/textures/block/glass.json").is_none());
-        let (name, format) =
+        let (entry, format) =
             match_block_texture("assets\\minecraft\\textures\\block\\glass.png").unwrap();
-        assert_eq!(name, "glass.png");
+        assert_eq!(entry.file_name, "minecraft/block/glass.png");
         assert_eq!(format, ImageFormat::Png);
+    }
+
+    #[test]
+    fn match_block_texture_keeps_the_namespace_and_folders() {
+        let (entry, _) =
+            match_block_texture("assets/create/textures/block/palettes/tile.png").unwrap();
+        assert_eq!(entry.key, "create:block/palettes/tile");
+        assert_eq!(entry.file_name, "create/block/palettes/tile.png");
     }
 
     #[test]
@@ -370,6 +308,8 @@ mod tests {
         assert!(path("assets/minecraft/textures/entity/skeleton/stray.png").is_none());
         assert!(path("assets/minecraft/textures/entity/conduit/wind.png.mcmeta").is_none());
         assert!(path("assets/minecraft/textures/block/chest.png").is_none());
+        // Vanilla's blocks are never drawn from another namespace's atlas.
+        assert!(path("assets/create/textures/entity/chest/normal_left.png").is_none());
         assert!(match_block_texture("assets/minecraft/textures/entity/chest/normal.png").is_none());
     }
 
@@ -389,8 +329,11 @@ mod tests {
             .into_iter()
             .collect();
         assert_eq!(textures.len(), 15);
-        let record = &textures["chest_normal_lid_south"];
-        assert_eq!(record.file_name(), "chest_normal_lid_south.png");
+        let record = &textures["minecraft:entity/chest_normal_lid_south"];
+        assert_eq!(
+            record.file_name(),
+            "minecraft/entity/chest_normal_lid_south.png"
+        );
         let tile = image::open(dir.join(record.file_name()))
             .unwrap()
             .to_rgba8();
@@ -439,13 +382,16 @@ mod tests {
 
         let textures = extract_from_jar(&jar_path, &cache_dir).unwrap();
         assert_eq!(textures.len(), 2);
-        assert!(textures["glass"].has_alpha());
-        assert!(!textures["stone"].has_alpha());
-        assert_eq!(textures["glass"].file_name(), "glass.png");
-        assert!(cache_dir.join("glass.png").is_file());
-        assert!(cache_dir.join("stone.png").is_file());
-        assert!(!cache_dir.join("stick.png").exists());
-        assert!(!cache_dir.join("glass.json").exists());
+        assert!(textures["minecraft:block/glass"].has_alpha());
+        assert!(!textures["minecraft:block/stone"].has_alpha());
+        assert_eq!(
+            textures["minecraft:block/glass"].file_name(),
+            "minecraft/block/glass.png"
+        );
+        assert!(cache_dir.join("minecraft/block/glass.png").is_file());
+        assert!(cache_dir.join("minecraft/block/stone.png").is_file());
+        assert!(!cache_dir.join("minecraft/item").exists());
+        assert!(!cache_dir.join("minecraft/block/glass.json").exists());
         assert!(!cache_dir.join("leftover.png").exists());
 
         fs::remove_dir_all(dir).ok();

@@ -53,12 +53,12 @@ mod tests {
         assert_eq!(elements[0].from(), Vec3::splat(5.0));
         assert_eq!(elements[0].to(), Vec3::splat(11.0));
         let face = elements[0].faces()[Face::North.index()].as_ref().unwrap();
-        assert_eq!(face.texture(), "conduit_base_shell_north");
+        assert_eq!(face.texture(), "minecraft:entity/conduit_base_shell_north");
         let tiles = tiles();
         assert_eq!(tiles.len(), 6);
         let region = tiles
             .iter()
-            .find(|tile| tile.key == "conduit_base_shell_south")
+            .find(|tile| tile.key == "minecraft:entity/conduit_base_shell_south")
             .unwrap()
             .region;
         assert_eq!(region, [18, 6, 6, 6]);

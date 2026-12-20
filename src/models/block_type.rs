@@ -97,7 +97,7 @@ mod tests {
     #[test]
     fn classify_order_invisible_then_entity_then_family() {
         assert_eq!(
-            BlockType::classify("minecraft:air", Some("cube_all"), true),
+            BlockType::classify("minecraft:air", Some("minecraft:block/cube_all"), true),
             BlockType::Invisible
         );
         assert_eq!(
@@ -140,15 +140,19 @@ mod tests {
             BlockType::Liquid
         );
         assert_eq!(
-            BlockType::classify("minecraft:stone", Some("cube_all"), true),
+            BlockType::classify("minecraft:stone", Some("minecraft:block/cube_all"), true),
             BlockType::Basic(BasicBlock::All)
         );
         assert_eq!(
-            BlockType::classify("minecraft:quartz_pillar", Some("cube_column"), true),
+            BlockType::classify(
+                "minecraft:quartz_pillar",
+                Some("minecraft:block/cube_column"),
+                true
+            ),
             BlockType::Basic(BasicBlock::Column)
         );
         assert_eq!(
-            BlockType::classify("minecraft:oak_stairs", Some("stairs"), true),
+            BlockType::classify("minecraft:oak_stairs", Some("minecraft:block/stairs"), true),
             BlockType::Elements
         );
     }

@@ -8,13 +8,15 @@ use serde::{Deserialize, Serialize};
 /// `elements_from` on demand.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockModel {
-    /// File name within `./model_cache/`, including extension.
+    /// Path within `./model_cache/`, with forward slashes and the extension:
+    /// `minecraft/block/cube_column.json`.
     file_name: String,
-    /// Stem of the `parent` model id, e.g. `cube_column`. `None` for root models.
+    /// Id of the `parent` model, e.g. `minecraft:block/cube_column`. `None`
+    /// for root models.
     parent: Option<String>,
     /// Texture slot -> reference: a `TextureLibrary` key or a `#slot` indirection.
     textures: BTreeMap<String, String>,
-    /// Stem of the nearest model in the chain that declares `elements`.
+    /// Id of the nearest model in the chain that declares `elements`.
     /// `None` means the chain has no geometry.
     elements_from: Option<String>,
 }

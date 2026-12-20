@@ -115,12 +115,12 @@ mod tests {
         assert_eq!(mattress.from(), Vec3::new(0.0, 3.0, 0.0));
         assert_eq!(mattress.to(), Vec3::new(16.0, 9.0, 16.0));
         let top = mattress.faces()[Face::Up.index()].as_ref().unwrap();
-        assert_eq!(top.texture(), "bed_red_head_north");
+        assert_eq!(top.texture(), "minecraft:entity/bed_red_head_north");
         assert_eq!(top.uv_rotation(), 0);
         // The pillow, at the top of the tile, lies at the south end.
         assert_eq!(top.uv()[1], 16.0);
         let end = mattress.faces()[Face::South.index()].as_ref().unwrap();
-        assert_eq!(end.texture(), "bed_red_head_down");
+        assert_eq!(end.texture(), "minecraft:entity/bed_red_head_down");
         assert!(mattress.faces()[Face::North.index()].is_none());
         let leg = &elements[1];
         assert_eq!(leg.from(), Vec3::new(13.0, 0.0, 13.0));
@@ -136,7 +136,7 @@ mod tests {
         let mattress = &elements[0];
         assert!(mattress.faces()[Face::South.index()].is_none());
         let top = mattress.faces()[Face::Up.index()].as_ref().unwrap();
-        assert_eq!(top.texture(), "bed_red_foot_north");
+        assert_eq!(top.texture(), "minecraft:entity/bed_red_foot_north");
         let leg = &elements[1];
         assert_eq!(leg.from().z, 0.0);
     }
@@ -145,9 +145,23 @@ mod tests {
     fn atlas_tiles_cover_both_halves() {
         let tiles = tiles("red");
         let region = |key: &str| tiles.iter().find(|tile| tile.key == key).unwrap().region;
-        assert_eq!(region("bed_red_head_north"), [6, 6, 16, 16]);
-        assert_eq!(region("bed_red_foot_north"), [6, 28, 16, 16]);
-        assert!(tiles.iter().all(|tile| tile.key != "bed_red_head_up"));
-        assert!(tiles.iter().all(|tile| tile.key != "bed_red_foot_down"));
+        assert_eq!(
+            region("minecraft:entity/bed_red_head_north"),
+            [6, 6, 16, 16]
+        );
+        assert_eq!(
+            region("minecraft:entity/bed_red_foot_north"),
+            [6, 28, 16, 16]
+        );
+        assert!(
+            tiles
+                .iter()
+                .all(|tile| tile.key != "minecraft:entity/bed_red_head_up")
+        );
+        assert!(
+            tiles
+                .iter()
+                .all(|tile| tile.key != "minecraft:entity/bed_red_foot_down")
+        );
     }
 }

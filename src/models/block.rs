@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use glam::Vec3;
 
 use crate::block_models::{ResolvedBlock, ResolvedElement, ResolvedFace, ResolvedPart};
+use crate::constants::{CUBE_ALL_MODEL, CUBE_COLUMN_MODEL};
 
 use super::block_type::BlockType;
 use super::element::{
@@ -248,10 +249,11 @@ pub enum BasicBlock {
 }
 
 impl BasicBlock {
-    pub fn from_parent(stem: &str) -> Option<Self> {
-        match stem {
-            "cube_all" => Some(Self::All),
-            "cube_column" => Some(Self::Column),
+    /// The fast path for a model whose parent is the model `parent`.
+    pub fn from_parent(parent: &str) -> Option<Self> {
+        match parent {
+            CUBE_ALL_MODEL => Some(Self::All),
+            CUBE_COLUMN_MODEL => Some(Self::Column),
             _ => None,
         }
     }
@@ -750,12 +752,15 @@ mod tests {
 
     #[test]
     fn basic_slot_maps_all_and_column() {
-        assert_eq!(BasicBlock::from_parent("cube_all"), Some(BasicBlock::All));
         assert_eq!(
-            BasicBlock::from_parent("cube_column"),
+            BasicBlock::from_parent("minecraft:block/cube_all"),
+            Some(BasicBlock::All)
+        );
+        assert_eq!(
+            BasicBlock::from_parent("minecraft:block/cube_column"),
             Some(BasicBlock::Column)
         );
-        assert_eq!(BasicBlock::from_parent("cube"), None);
+        assert_eq!(BasicBlock::from_parent("minecraft:block/cube"), None);
         assert_eq!(BasicBlock::All.slot(Face::Up), "all");
         assert_eq!(BasicBlock::Column.slot(Face::Up), "end");
         assert_eq!(BasicBlock::Column.slot(Face::North), "side");

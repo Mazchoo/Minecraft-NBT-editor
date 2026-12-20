@@ -11,11 +11,12 @@ use crate::custom_block_keys::CustomBlockKey;
 use crate::import::jar::JarError;
 use crate::import::jar::models::import_into_cache;
 use crate::models::{Face, StateRotation};
+use crate::resource_id::{block_asset, block_of_asset, resource_id, vanilla_block_asset};
 use crate::variants_constants::{AXIS_PROPERTY, FACING_PROPERTY, TURN_PROPERTY};
 
 use super::block_definition::{AppliedModel, BlockDefinition};
 use super::block_model::BlockModel;
-use super::model_json::{ModelElement, ModelFace, ModelFile, ModelRotation, asset_stem};
+use super::model_json::{ModelElement, ModelFace, ModelFile, ModelRotation};
 
 /// Guards against parent cycles in a modified jar.
 const PARENT_CHAIN_LIMIT: usize = 32;
@@ -30,14 +31,14 @@ pub struct ModelLibrary {
     /// Last observed mtime of [`Self::manifest_path`]. `None` if the file is missing.
     manifest_mtime: Option<SystemTime>,
     definitions_path: PathBuf,
-    /// Blockstate definitions by block stem.
+    /// Blockstate definitions by block id.
     definitions: HashMap<String, BlockDefinition>,
-    /// Sorted block stems for the picker, rebuilt with the dictionaries.
+    /// Sorted block ids for the picker, rebuilt with the dictionaries.
     block_names: Vec<String>,
     /// Last observed mtime of [`Self::definitions_path`].
     definitions_mtime: Option<SystemTime>,
     resolved: RefCell<HashMap<ResolveKey, Arc<ResolvedBlock>>>,
-    /// Parsed geometry of the model files read so far, by model stem. Filled
+    /// Parsed geometry of the model files read so far, by model id. Filled
     /// ahead of use by [`Self::apply_preloaded`], so that resolving a block
     /// does not wait on the disk.
     geometry: RefCell<HashMap<String, Arc<Vec<ModelElement>>>>,
@@ -58,7 +59,8 @@ struct ResolveKey {
 #[allow(dead_code)] // consumed by `Block::from_resolved` once the viewport draws blocks
 pub struct ResolvedBlock {
     pub properties: BTreeMap<String, String>,
-    /// Immediate parent model stem, used to classify [`crate::models::BlockType`].
+    /// Id of the immediate parent model, used to classify
+    /// [`crate::models::BlockType`].
     pub parent_stem: Option<String>,
     /// The chain's `particle` texture, if the merged dictionary has one.
     pub particle_texture: Option<String>,
@@ -75,7 +77,7 @@ pub struct ResolvedBlock {
 #[derive(Debug, Clone)]
 #[allow(dead_code)] // consumed by `Block::from_resolved` once the viewport draws blocks
 pub struct ResolvedPart {
-    /// Model stem this part resolved to.
+    /// Id of the model this part resolved to.
     pub model: String,
     pub elements: Vec<ResolvedElement>,
     /// True when the chain has no geometry (block-entity placeholder).
@@ -174,7 +176,7 @@ impl ModelLibrary {
         self.definitions_mtime = file_mtime(&self.definitions_path);
     }
 
-    /// Every model file that holds geometry, by model stem: the files read
+    /// Every model file that holds geometry, by model id: the files read
     /// ahead of use and handed to [`Self::parse_geometry`].
     pub fn geometry_files(&self) -> Vec<(String, PathBuf)> {
         let stems: HashSet<&str> = self
@@ -192,7 +194,7 @@ impl ModelLibrary {
     }
 
     /// Parses the bytes of model files (those of [`Self::geometry_files`]),
-    /// by model stem. Meant for a worker thread. A file that cannot be
+    /// by model id. Meant for a worker thread. A file that cannot be
     /// parsed is left out, and is read again, and reported, when a block
     /// first needs it.
     pub fn parse_geometry(files: &[(String, Vec<u8>)]) -> ModelFiles {
@@ -267,9 +269,9 @@ impl ModelLibrary {
         }
     }
 
-    /// Sorted block stems for the picker, one per block whatever its
+    /// Sorted block ids for the picker, one per block whatever its
     /// variants. A cache imported before blockstates were kept has no
-    /// definitions and lists its model stems instead.
+    /// definitions and lists the blocks its models are named after instead.
     pub fn block_names(&self) -> &[String] {
         &self.block_names
     }
@@ -286,16 +288,16 @@ impl ModelLibrary {
         self.definitions.is_empty() && !self.models.is_empty()
     }
 
-    /// Whether `block` is one of [`Self::block_names`].
+    /// Whether `block`, a block id, is one of [`Self::block_names`].
     pub fn has_block(&self, block: &str) -> bool {
         if self.definitions.is_empty() {
-            self.models.contains_key(block)
+            self.models.contains_key(&block_asset(block))
         } else {
             self.definitions.contains_key(block)
         }
     }
 
-    /// Every state `block` can be placed in, as property maps, and the index
+    /// Every state `block`, a block id, can be placed in, as property maps, and the index
     /// of the one a newly picked block starts in. A block without a
     /// definition has only its default state. Properties the editor's own
     /// geometry reads and the definition does not list
@@ -336,15 +338,14 @@ impl ModelLibrary {
         (variants, start)
     }
 
-    /// Whether the block `name`, a namespaced block id, has a blockstate
-    /// definition.
+    /// Whether the block `name` has a blockstate definition.
     pub fn is_defined(&self, name: &str) -> bool {
-        self.definitions.contains_key(&asset_stem(name))
+        self.definitions.contains_key(&resource_id(name))
     }
 
-    /// The [`Self::variants`] of the block `name`, a namespaced block id.
+    /// The [`Self::variants`] of the block `name`.
     pub fn states(&self, name: &str) -> Vec<BTreeMap<String, String>> {
-        self.variants(&asset_stem(name)).0
+        self.variants(&resource_id(name)).0
     }
 
     /// The properties of the state after the one with `properties` in the
@@ -375,7 +376,7 @@ impl ModelLibrary {
         properties: &BTreeMap<String, String>,
         backwards: bool,
     ) -> Option<BTreeMap<String, String>> {
-        let (variants, _) = self.variants(&asset_stem(name));
+        let (variants, _) = self.variants(&resource_id(name));
         let matches = |variant: &BTreeMap<String, String>| {
             variant
                 .iter()
@@ -422,7 +423,13 @@ impl ModelLibrary {
 
     fn rebuild_block_names(&mut self) {
         self.block_names = if self.definitions.is_empty() {
-            self.names.clone()
+            let mut names: Vec<String> = self
+                .names
+                .iter()
+                .filter_map(|model| block_of_asset(model))
+                .collect();
+            names.sort();
+            names
         } else {
             let mut names: Vec<String> = self.definitions.keys().cloned().collect();
             names.sort();
@@ -449,22 +456,22 @@ impl ModelLibrary {
     }
 
     fn resolve_uncached(&self, name: &str, properties: &BTreeMap<String, String>) -> ResolvedBlock {
-        let stem = asset_stem(name);
+        let id = resource_id(name);
         // A `facing` the block has no variant for is drawn from one it has,
         // turned to face the way the state says.
         let stood_in = self
             .definitions
-            .get(&stem)
+            .get(&id)
             .and_then(|definition| stand_in(definition, properties));
         let properties = stood_in.as_ref().unwrap_or(properties);
         let (applied, property_rotation): (Vec<AppliedModel>, bool) =
-            match self.definitions.get(&stem) {
+            match self.definitions.get(&id) {
                 Some(definition) => (
                     definition.select(properties).into_iter().cloned().collect(),
                     !definition.mentions(AXIS_PROPERTY) && !definition.mentions(FACING_PROPERTY),
                 ),
                 None => (
-                    vec![AppliedModel::unrotated(self.undefined_model_stem(&stem))],
+                    vec![AppliedModel::unrotated(self.undefined_model(&id))],
                     true,
                 ),
             };
@@ -489,7 +496,7 @@ impl ModelLibrary {
             block.parts.push(part);
         }
         let hanging_sign = matches!(
-            CustomBlockKey::from_name(&stem),
+            CustomBlockKey::from_name(&id),
             Some(CustomBlockKey::HangingSign | CustomBlockKey::WallHangingSign)
         );
         if hanging_sign && block.parts.first().is_some_and(|part| part.block_entity) {
@@ -498,13 +505,15 @@ impl ModelLibrary {
         block
     }
 
-    /// Model for a block with no blockstate definition: the model of the
-    /// same name. Wall signs and banners have none of their own and share
-    /// the standing sign's model and the one `banner` model.
-    fn undefined_model_stem(&self, stem: &str) -> String {
-        match shared_model_stem(stem) {
-            Some(shared) if !self.models.contains_key(stem) => shared,
-            _ => stem.to_owned(),
+    /// Model for the block `block` when it has no blockstate definition:
+    /// the model of the same name. Wall signs and banners have none of
+    /// their own and share the standing sign's model and the one `banner`
+    /// model.
+    fn undefined_model(&self, block: &str) -> String {
+        let own = block_asset(block);
+        match shared_model(block) {
+            Some(shared) if !self.models.contains_key(&own) => shared,
+            _ => own,
         }
     }
 
@@ -554,7 +563,10 @@ impl ModelLibrary {
     fn chain_texture(&self) -> Option<String> {
         [CustomBlockKey::Chain, CustomBlockKey::IronChain]
             .into_iter()
-            .find_map(|chain| self.merge_textures(chain.key())?.remove("particle"))
+            .find_map(|chain| {
+                self.merge_textures(&vanilla_block_asset(chain.key()))?
+                    .remove("particle")
+            })
     }
 
     /// Child-first texture merge. Returns `None` when the parent chain exceeds the depth cap.
@@ -638,21 +650,22 @@ fn stand_in(
     Some(out)
 }
 
-/// Model stem a block borrows from another. A wall-mounted sign shares its
-/// free-standing counterpart's: `oak_wall_sign` -> `oak_sign`,
-/// `oak_wall_hanging_sign` -> `oak_hanging_sign`. All banners share one:
-/// `red_banner` and `red_wall_banner` -> `banner`.
-fn shared_model_stem(stem: &str) -> Option<String> {
-    let key = CustomBlockKey::from_name(stem)?;
-    let member = key.member(stem)?;
-    match key {
-        CustomBlockKey::WallHangingSign => Some(CustomBlockKey::HangingSign.of_member(member)),
-        CustomBlockKey::WallSign => Some(CustomBlockKey::Sign.of_member(member)),
+/// Id of the model the vanilla block `block` borrows from another. A
+/// wall-mounted sign shares its free-standing counterpart's: `oak_wall_sign`
+/// -> `oak_sign`, `oak_wall_hanging_sign` -> `oak_hanging_sign`. All banners
+/// share one: `red_banner` and `red_wall_banner` -> `banner`.
+fn shared_model(block: &str) -> Option<String> {
+    let key = CustomBlockKey::from_name(block)?;
+    let member = key.member(block)?;
+    let shared = match key {
+        CustomBlockKey::WallHangingSign => CustomBlockKey::HangingSign.of_member(member),
+        CustomBlockKey::WallSign => CustomBlockKey::Sign.of_member(member),
         CustomBlockKey::WallBanner | CustomBlockKey::Banner => {
-            Some(CustomBlockKey::Banner.key().to_owned())
+            CustomBlockKey::Banner.key().to_owned()
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(vanilla_block_asset(&shared))
 }
 
 fn merge_chain(chain: &[&BlockModel]) -> BTreeMap<String, String> {
@@ -724,7 +737,7 @@ fn resolve_texture_ref(value: &str, merged: &BTreeMap<String, String>) -> Option
     } else if value.is_empty() {
         None
     } else {
-        Some(asset_stem(value))
+        Some(resource_id(value))
     }
 }
 
@@ -852,31 +865,31 @@ mod tests {
         fs::write(
             dir.join(crate::constants::MODELS_MANIFEST_FILE),
             r##"{
-                "cube": {
+                "minecraft:block/cube": {
                     "file_name": "cube.json",
                     "parent": null,
                     "textures": {},
-                    "elements_from": "cube"
+                    "elements_from": "minecraft:block/cube"
                 },
-                "cube_all": {
+                "minecraft:block/cube_all": {
                     "file_name": "cube_all.json",
-                    "parent": "cube",
+                    "parent": "minecraft:block/cube",
                     "textures": {
                         "down": "#all", "east": "#all", "north": "#all", "particle": "#all",
                         "south": "#all", "up": "#all", "west": "#all"
                     },
-                    "elements_from": "cube"
+                    "elements_from": "minecraft:block/cube"
                 },
-                "stone": {
+                "minecraft:block/stone": {
                     "file_name": "stone.json",
-                    "parent": "cube_all",
-                    "textures": { "all": "stone" },
-                    "elements_from": "cube"
+                    "parent": "minecraft:block/cube_all",
+                    "textures": { "all": "minecraft:block/stone" },
+                    "elements_from": "minecraft:block/cube"
                 },
-                "chest": {
+                "minecraft:block/chest": {
                     "file_name": "chest.json",
                     "parent": null,
-                    "textures": { "particle": "oak_planks" },
+                    "textures": { "particle": "minecraft:block/oak_planks" },
                     "elements_from": null
                 }
             }"##,
@@ -893,19 +906,25 @@ mod tests {
         assert_eq!(
             library.block_names(),
             &[
-                "chest".to_owned(),
-                "cube".to_owned(),
-                "cube_all".to_owned(),
-                "stone".to_owned()
+                "minecraft:chest".to_owned(),
+                "minecraft:cube".to_owned(),
+                "minecraft:cube_all".to_owned(),
+                "minecraft:stone".to_owned()
             ]
         );
         assert_eq!(
-            library.get_record("stone").unwrap().parent(),
-            Some("cube_all")
+            library
+                .get_record("minecraft:block/stone")
+                .unwrap()
+                .parent(),
+            Some("minecraft:block/cube_all")
         );
         assert_eq!(
-            library.get_record("cube_all").unwrap().elements_from(),
-            Some("cube")
+            library
+                .get_record("minecraft:block/cube_all")
+                .unwrap()
+                .elements_from(),
+            Some("minecraft:block/cube")
         );
         fs::remove_dir_all(dir).ok();
     }
@@ -916,16 +935,20 @@ mod tests {
         write_model_cache(&dir);
         let mut library = ModelLibrary::from_cache_dir(&dir);
         assert!(!library.reload_if_changed());
-        assert!(library.block_names().contains(&"stone".to_owned()));
+        assert!(
+            library
+                .block_names()
+                .contains(&"minecraft:stone".to_owned())
+        );
 
         fs::write(
             dir.join(crate::constants::MODELS_MANIFEST_FILE),
             r##"{
-                "dirt": {
+                "minecraft:block/dirt": {
                     "file_name": "dirt.json",
-                    "parent": "cube_all",
-                    "textures": { "all": "dirt" },
-                    "elements_from": "cube"
+                    "parent": "minecraft:block/cube_all",
+                    "textures": { "all": "minecraft:block/dirt" },
+                    "elements_from": "minecraft:block/cube"
                 }
             }"##,
         )
@@ -939,7 +962,7 @@ mod tests {
             .unwrap();
 
         assert!(library.reload_if_changed());
-        assert_eq!(library.block_names(), &["dirt".to_owned()]);
+        assert_eq!(library.block_names(), &["minecraft:dirt".to_owned()]);
         assert!(!library.reload_if_changed());
 
         fs::remove_file(dir.join(crate::constants::MODELS_MANIFEST_FILE)).unwrap();
@@ -959,11 +982,26 @@ mod tests {
         assert_eq!(resolved.parts.len(), 1);
         assert!(!resolved.parts[0].block_entity);
         let faces = &resolved.parts[0].elements[0].faces;
-        assert_eq!(faces["up"].texture.as_deref(), Some("stone"));
-        assert_eq!(faces["down"].texture.as_deref(), Some("stone"));
-        assert_eq!(faces["north"].texture.as_deref(), Some("stone"));
-        assert_eq!(resolved.parent_stem.as_deref(), Some("cube_all"));
-        assert_eq!(resolved.particle_texture.as_deref(), Some("stone"));
+        assert_eq!(
+            faces["up"].texture.as_deref(),
+            Some("minecraft:block/stone")
+        );
+        assert_eq!(
+            faces["down"].texture.as_deref(),
+            Some("minecraft:block/stone")
+        );
+        assert_eq!(
+            faces["north"].texture.as_deref(),
+            Some("minecraft:block/stone")
+        );
+        assert_eq!(
+            resolved.parent_stem.as_deref(),
+            Some("minecraft:block/cube_all")
+        );
+        assert_eq!(
+            resolved.particle_texture.as_deref(),
+            Some("minecraft:block/stone")
+        );
         assert!(Arc::ptr_eq(
             &resolved,
             &library.resolve("minecraft:stone", &empty)
@@ -978,7 +1016,10 @@ mod tests {
         let mut library = ModelLibrary::from_cache_dir(&dir);
         let files = library.geometry_files();
         // `cube` is the only model with geometry of its own.
-        assert_eq!(files, [("cube".to_owned(), dir.join("cube.json"))]);
+        assert_eq!(
+            files,
+            [("minecraft:block/cube".to_owned(), dir.join("cube.json"))]
+        );
         let read: Vec<(String, Vec<u8>)> = files
             .iter()
             .map(|(stem, path)| (stem.clone(), fs::read(path).unwrap()))
@@ -987,9 +1028,12 @@ mod tests {
         fs::remove_dir_all(dir).ok();
 
         let resolved = library.resolve("minecraft:stone", &BTreeMap::new());
-        assert_eq!(resolved.parts[0].model, "stone");
+        assert_eq!(resolved.parts[0].model, "minecraft:block/stone");
         let faces = &resolved.parts[0].elements[0].faces;
-        assert_eq!(faces["up"].texture.as_deref(), Some("stone"));
+        assert_eq!(
+            faces["up"].texture.as_deref(),
+            Some("minecraft:block/stone")
+        );
     }
 
     #[test]
@@ -1001,7 +1045,10 @@ mod tests {
         assert_eq!(resolved.parts.len(), 1);
         assert!(resolved.parts[0].block_entity);
         assert!(resolved.parts[0].elements.is_empty());
-        assert_eq!(resolved.particle_texture.as_deref(), Some("oak_planks"));
+        assert_eq!(
+            resolved.particle_texture.as_deref(),
+            Some("minecraft:block/oak_planks")
+        );
         assert_eq!(resolved.parent_stem, None);
         fs::remove_dir_all(dir).ok();
     }
@@ -1012,23 +1059,23 @@ mod tests {
         fs::write(
             dir.join(crate::constants::MODELS_MANIFEST_FILE),
             r##"{
-                "oak_sign": {
+                "minecraft:block/oak_sign": {
                     "file_name": "oak_sign.json",
                     "parent": null,
-                    "textures": { "particle": "oak_planks" },
+                    "textures": { "particle": "minecraft:block/oak_planks" },
                     "elements_from": null
                 },
-                "oak_hanging_sign": {
+                "minecraft:block/oak_hanging_sign": {
                     "file_name": "oak_hanging_sign.json",
                     "parent": null,
-                    "textures": { "particle": "stripped_oak_log" },
+                    "textures": { "particle": "minecraft:block/stripped_oak_log" },
                     "elements_from": null
                 },
-                "chain": {
+                "minecraft:block/chain": {
                     "file_name": "chain.json",
                     "parent": null,
-                    "textures": { "all": "chain", "particle": "#all" },
-                    "elements_from": "chain"
+                    "textures": { "all": "minecraft:block/chain", "particle": "#all" },
+                    "elements_from": "minecraft:block/chain"
                 }
             }"##,
         )
@@ -1037,18 +1084,24 @@ mod tests {
         let empty = BTreeMap::new();
 
         let wall = library.resolve("minecraft:oak_wall_sign", &empty);
-        assert_eq!(wall.parts[0].model, "oak_sign");
+        assert_eq!(wall.parts[0].model, "minecraft:block/oak_sign");
         assert!(wall.parts[0].block_entity);
-        assert_eq!(wall.particle_texture.as_deref(), Some("oak_planks"));
+        assert_eq!(
+            wall.particle_texture.as_deref(),
+            Some("minecraft:block/oak_planks")
+        );
         assert_eq!(wall.chain_texture, None);
 
         let hanging = library.resolve("minecraft:oak_wall_hanging_sign", &empty);
-        assert_eq!(hanging.parts[0].model, "oak_hanging_sign");
+        assert_eq!(hanging.parts[0].model, "minecraft:block/oak_hanging_sign");
         assert_eq!(
             hanging.particle_texture.as_deref(),
-            Some("stripped_oak_log")
+            Some("minecraft:block/stripped_oak_log")
         );
-        assert_eq!(hanging.chain_texture.as_deref(), Some("chain"));
+        assert_eq!(
+            hanging.chain_texture.as_deref(),
+            Some("minecraft:block/chain")
+        );
         fs::remove_dir_all(dir).ok();
     }
 
@@ -1102,12 +1155,18 @@ mod tests {
                 .is_file()
         );
         assert_eq!(
-            library.get_record("stone").unwrap().parent(),
-            Some("cube_all")
+            library
+                .get_record("minecraft:block/stone")
+                .unwrap()
+                .parent(),
+            Some("minecraft:block/cube_all")
         );
         assert_eq!(
-            library.get_record("stone").unwrap().textures()["all"],
-            "stone"
+            library
+                .get_record("minecraft:block/stone")
+                .unwrap()
+                .textures()["all"],
+            "minecraft:block/stone"
         );
 
         fs::remove_dir_all(dir).ok();
@@ -1117,14 +1176,14 @@ mod tests {
         fs::write(
             dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
             r#"{
-                "pebble": {"variants": [
-                    {"properties": {"axis": "x"}, "apply": {"model": "stone", "x": 90, "y": 90}},
-                    {"properties": {"axis": "y"}, "apply": {"model": "stone"}}
+                "minecraft:pebble": {"variants": [
+                    {"properties": {"axis": "x"}, "apply": {"model": "minecraft:block/stone", "x": 90, "y": 90}},
+                    {"properties": {"axis": "y"}, "apply": {"model": "minecraft:block/stone"}}
                 ]},
-                "pair": {"multipart": [
-                    {"when": null, "apply": {"model": "stone"}},
+                "minecraft:pair": {"multipart": [
+                    {"when": null, "apply": {"model": "minecraft:block/stone"}},
                     {"when": {"properties": {"on": ["true"]}},
-                     "apply": {"model": "chest", "y": 180, "uvlock": true}}
+                     "apply": {"model": "minecraft:block/chest", "y": 180, "uvlock": true}}
                 ]}
             }"#,
         )
@@ -1141,10 +1200,10 @@ mod tests {
         write_model_cache(&dir);
         fs::write(
             dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
-            r#"{"door": {"variants": [
-                {"properties": {"facing": "east", "open": "false"}, "apply": {"model": "stone"}},
+            r#"{"minecraft:door": {"variants": [
+                {"properties": {"facing": "east", "open": "false"}, "apply": {"model": "minecraft:block/stone"}},
                 {"properties": {"facing": "south", "open": "false"},
-                 "apply": {"model": "stone", "y": 90}}
+                 "apply": {"model": "minecraft:block/stone", "y": 90}}
             ]}}"#,
         )
         .unwrap();
@@ -1179,9 +1238,15 @@ mod tests {
 
         let upright = library.resolve("minecraft:pebble", &props("axis", "y"));
         assert_eq!(upright.parts.len(), 1);
-        assert_eq!(upright.parts[0].model, "stone");
-        assert_eq!(upright.parent_stem.as_deref(), Some("cube_all"));
-        assert_eq!(upright.particle_texture.as_deref(), Some("stone"));
+        assert_eq!(upright.parts[0].model, "minecraft:block/stone");
+        assert_eq!(
+            upright.parent_stem.as_deref(),
+            Some("minecraft:block/cube_all")
+        );
+        assert_eq!(
+            upright.particle_texture.as_deref(),
+            Some("minecraft:block/stone")
+        );
         // The definition reads `axis`, so it orients the block itself.
         assert!(!upright.property_rotation);
 
@@ -1203,7 +1268,7 @@ mod tests {
 
         let on = library.resolve("minecraft:pair", &props("on", "true"));
         let models: Vec<&str> = on.parts.iter().map(|part| part.model.as_str()).collect();
-        assert_eq!(models, ["stone", "chest"]);
+        assert_eq!(models, ["minecraft:block/stone", "minecraft:block/chest"]);
         assert_eq!(on.parent_stem, None);
         assert!(on.parts[1].block_entity);
         assert_eq!(on.parts[1].y, 180);
@@ -1216,20 +1281,26 @@ mod tests {
         let dir = temp_dir("model-library-picker");
         write_model_cache(&dir);
         let without = ModelLibrary::from_cache_dir(&dir);
-        assert!(without.has_block("stone"));
-        assert_eq!(without.variants("stone"), (vec![BTreeMap::new()], 0));
+        assert!(without.has_block("minecraft:stone"));
+        assert_eq!(
+            without.variants("minecraft:stone"),
+            (vec![BTreeMap::new()], 0)
+        );
 
         write_definitions(&dir);
         let library = ModelLibrary::from_cache_dir(&dir);
-        assert_eq!(library.block_names(), ["pair", "pebble"]);
-        assert!(library.has_block("pebble"));
-        assert!(!library.has_block("stone"));
+        assert_eq!(
+            library.block_names(),
+            ["minecraft:pair", "minecraft:pebble"]
+        );
+        assert!(library.has_block("minecraft:pebble"));
+        assert!(!library.has_block("minecraft:stone"));
 
         // The unrotated variant is the one a newly picked block starts in.
-        let (variants, start) = library.variants("pebble");
+        let (variants, start) = library.variants("minecraft:pebble");
         assert_eq!(variants, [props("axis", "x"), props("axis", "y")]);
         assert_eq!(start, 1);
-        let (variants, start) = library.variants("pair");
+        let (variants, start) = library.variants("minecraft:pair");
         assert_eq!(variants, [props("on", "false"), props("on", "true")]);
         assert_eq!(start, 0);
         fs::remove_dir_all(dir).ok();
@@ -1295,7 +1366,7 @@ mod tests {
         let dir = temp_dir("model-library-bed");
         write_model_cache(&dir);
         let library = ModelLibrary::from_cache_dir(&dir);
-        let (variants, start) = library.variants("red_bed");
+        let (variants, start) = library.variants("minecraft:red_bed");
         assert_eq!(variants, [props("part", "foot"), props("part", "head")]);
         assert_eq!(start, 0);
         fs::remove_dir_all(dir).ok();
@@ -1309,7 +1380,10 @@ mod tests {
         assert!(!library.reload_if_changed());
         write_definitions(&dir);
         assert!(library.reload_if_changed());
-        assert_eq!(library.block_names(), ["pair", "pebble"]);
+        assert_eq!(
+            library.block_names(),
+            ["minecraft:pair", "minecraft:pebble"]
+        );
         assert!(!library.reload_if_changed());
         fs::remove_dir_all(dir).ok();
     }

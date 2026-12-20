@@ -13,18 +13,17 @@ use crate::block_models::ModelLibrary;
 use crate::config::Config;
 use crate::current_block::CurrentBlock;
 use crate::modals::{FlipModal, GammaModal, OffsetModal, Outcome};
-use crate::models::has_wall_hanging_geometry::{
-    has_wall_hanging_geometry, wall_hanging_side,
-};
+use crate::models::has_wall_hanging_geometry::{has_wall_hanging_geometry, wall_hanging_side};
 use crate::models::{Block, BlockType, Face, StateRotation};
-use crate::shapes::oval_runs;
 use crate::rendering::{
     self, Frames, Highlight, HighlightShape, Scene, SceneMesh, drawn_faces, drawn_quads,
 };
+use crate::shapes::oval_runs;
 use crate::textures::TextureLibrary;
 use crate::transactions::{
-    ChangeVariant, History, MoveBlocks, PasteBlocks, PlaceBlock, PlaceCuboid, PlaceEllipsoid, PlaceOval,
-    PlaceSquare, PushBlocks, RemoveBlock, CutBlocks, RemoveCuboid, RemoveEllipsoid, RemoveOval, RemoveSquare,
+    ChangeVariant, CutBlocks, History, MoveBlocks, PasteBlocks, PlaceBlock, PlaceCuboid,
+    PlaceEllipsoid, PlaceOval, PlaceSquare, PushBlocks, RemoveBlock, RemoveCuboid, RemoveEllipsoid,
+    RemoveOval, RemoveSquare,
 };
 use crate::ui::left_panel::Tool;
 use crate::user_settings::UserSettings;
@@ -237,8 +236,7 @@ impl Viewport {
     /// out is dropped.
     pub fn select_all(&mut self, world: &World) {
         self.select_shape = None;
-        self.selection
-            .replace(world.blocks().map(|(cell, _)| cell));
+        self.selection.replace(world.blocks().map(|(cell, _)| cell));
     }
 
     /// Returns the camera to the view it starts with.
@@ -344,9 +342,7 @@ impl Viewport {
             self.selection.pick(block, adding);
             // A block selected on its own becomes the current block, as it
             // is: variant and rotation included.
-            if !adding
-                && let Some(state) = block.and_then(|cell| world.get(cell)).cloned()
-            {
+            if !adding && let Some(state) = block.and_then(|cell| world.get(cell)).cloned() {
                 current_block.placed(&state, models);
             }
         }
@@ -409,8 +405,7 @@ impl Viewport {
         // The rectangle of the Square or Oval tool, and the cuboid of the
         // Cube or Ellipsoid tool at either stage, is dropped by Escape, a
         // right click, or leaving the tool.
-        let square_cancelled = self.square_anchor.is_some()
-            && (secondary_clicked || escape);
+        let square_cancelled = self.square_anchor.is_some() && (secondary_clicked || escape);
         if square_cancelled
             || self
                 .square_anchor
@@ -425,8 +420,7 @@ impl Viewport {
         // the cuboid of the Cube or Ellipsoid tool at either stage, is
         // dropped by Escape, a left click, or leaving the tool. A shape of
         // blocks to select is set out with left clicks instead.
-        let delete_cancelled = self.delete_anchor.is_some()
-            && ((clicked && !selecting) || escape);
+        let delete_cancelled = self.delete_anchor.is_some() && ((clicked && !selecting) || escape);
         if delete_cancelled
             || self
                 .delete_anchor
@@ -532,9 +526,7 @@ impl Viewport {
                 // The cursor is off the rectangle's plane: keep waiting.
                 (Some(_), None) => {}
             }
-        } else if clicked
-            && let Some(hit) = hit
-        {
+        } else if clicked && let Some(hit) = hit {
             // A block a tool derives and places, or changes, becomes the
             // current block.
             let mut placed = None;
@@ -1212,23 +1204,25 @@ mod tests {
         std::fs::write(
             dir.join(crate::constants::MODELS_MANIFEST_FILE),
             r#"{
-                "cube": {"file_name": "cube.json", "parent": null, "textures": {},
-                         "elements_from": "cube"},
-                "stone": {"file_name": "stone.json", "parent": "cube",
-                          "textures": {"all": "stone"}, "elements_from": "cube"},
-                "skull": {"file_name": "skull.json", "parent": null,
-                          "textures": {"particle": "soul_sand"}, "elements_from": null}
+                "minecraft:block/cube": {"file_name": "cube.json", "parent": null, "textures": {},
+                         "elements_from": "minecraft:block/cube"},
+                "minecraft:block/stone": {"file_name": "stone.json", "parent": "minecraft:block/cube",
+                          "textures": {"all": "minecraft:block/stone"}, "elements_from": "minecraft:block/cube"},
+                "minecraft:block/skull": {"file_name": "skull.json", "parent": null,
+                          "textures": {"particle": "minecraft:block/soul_sand"}, "elements_from": null}
             }"#,
         )
         .unwrap();
-        let entity = r#"{"variants": [{"properties": {}, "apply": {"model": "skull"}}]}"#;
+        let entity =
+            r#"{"variants": [{"properties": {}, "apply": {"model": "minecraft:block/skull"}}]}"#;
         std::fs::write(
             dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
             format!(
                 r#"{{
-                    "stone": {{"variants": [{{"properties": {{}}, "apply": {{"model": "stone"}}}}]}},
-                    "creeper_head": {entity}, "creeper_wall_head": {entity},
-                    "oak_sign": {entity}, "oak_wall_sign": {entity}, "chest": {entity}
+                    "minecraft:stone": {{"variants": [{{"properties": {{}}, "apply": {{"model": "minecraft:block/stone"}}}}]}},
+                    "minecraft:creeper_head": {entity}, "minecraft:creeper_wall_head": {entity},
+                    "minecraft:oak_sign": {entity}, "minecraft:oak_wall_sign": {entity},
+                    "minecraft:chest": {entity}
                 }}"#
             ),
         )
@@ -1257,7 +1251,10 @@ mod tests {
         let (from, to) = (IVec3::new(6, 0, 0), IVec3::new(0, 1, 6));
         // The layer above is empty.
         assert_eq!(blocks_in(Tool::Cube, from, to, &world).len(), 49);
-        assert_eq!(blocks_in(Tool::Square, from, IVec3::new(2, 0, 1), &world).len(), 10);
+        assert_eq!(
+            blocks_in(Tool::Square, from, IVec3::new(2, 0, 1), &world).len(),
+            10
+        );
         let oval = blocks_in(Tool::Oval, from, IVec3::new(0, 0, 6), &world);
         assert_eq!(oval.len(), 3 + 5 + 7 + 7 + 7 + 5 + 3);
         assert!(!oval.contains(&IVec3::ZERO));
@@ -1329,18 +1326,18 @@ mod tests {
         .unwrap();
         std::fs::write(
             dir.join(crate::constants::MODELS_MANIFEST_FILE),
-            r#"{"door": {"file_name": "door.json", "parent": null,
-                "textures": {"edge": "edge", "top": "top", "back": "back", "front": "front"},
-                "elements_from": "door"}}"#,
+            r#"{"minecraft:block/door": {"file_name": "door.json", "parent": null,
+                "textures": {"edge": "minecraft:block/edge", "top": "minecraft:block/top", "back": "minecraft:block/back", "front": "minecraft:block/front"},
+                "elements_from": "minecraft:block/door"}}"#,
         )
         .unwrap();
         std::fs::write(
             dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
-            r#"{"door": {"variants": [
-                {"properties": {"facing": "east"}, "apply": {"model": "door"}},
-                {"properties": {"facing": "south"}, "apply": {"model": "door", "y": 90}},
-                {"properties": {"facing": "west"}, "apply": {"model": "door", "y": 180}},
-                {"properties": {"facing": "north"}, "apply": {"model": "door", "y": 270}}
+            r#"{"minecraft:door": {"variants": [
+                {"properties": {"facing": "east"}, "apply": {"model": "minecraft:block/door"}},
+                {"properties": {"facing": "south"}, "apply": {"model": "minecraft:block/door", "y": 90}},
+                {"properties": {"facing": "west"}, "apply": {"model": "minecraft:block/door", "y": 180}},
+                {"properties": {"facing": "north"}, "apply": {"model": "minecraft:block/door", "y": 270}}
             ]}}"#,
         )
         .unwrap();
@@ -1390,7 +1387,11 @@ mod tests {
             let placed = resting_on(&door, face, -face.offset(), &models);
             // The door keeps its state, and its bottom is against the face.
             assert_eq!(placed.with_turn(StateRotation::IDENTITY), door, "{face:?}");
-            assert_eq!(Face::Down.rotate(placed.turn()), face.opposite(), "{face:?}");
+            assert_eq!(
+                Face::Down.rotate(placed.turn()),
+                face.opposite(),
+                "{face:?}"
+            );
         }
         std::fs::remove_dir_all(dir).ok();
     }
@@ -1416,7 +1417,12 @@ mod tests {
         assert_eq!(Face::Down.rotate(placed.turn()), Face::West);
         let arms: Vec<Face> = Face::ALL
             .into_iter()
-            .filter(|side| placed.properties.get(side.name()).is_some_and(|v| v == "true"))
+            .filter(|side| {
+                placed
+                    .properties
+                    .get(side.name())
+                    .is_some_and(|v| v == "true")
+            })
             .collect();
         assert_eq!(arms.len(), 1);
         assert_eq!(arms[0].rotate(placed.turn()), Face::Up);
@@ -1464,17 +1470,17 @@ mod tests {
         .unwrap();
         std::fs::write(
             dir.join(crate::constants::MODELS_MANIFEST_FILE),
-            r#"{"ladder": {"file_name": "ladder.json", "parent": null,
-                "textures": {"texture": "ladder"}, "elements_from": "ladder"}}"#,
+            r#"{"minecraft:block/ladder": {"file_name": "ladder.json", "parent": null,
+                "textures": {"texture": "minecraft:block/ladder"}, "elements_from": "minecraft:block/ladder"}}"#,
         )
         .unwrap();
         std::fs::write(
             dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
-            r#"{"ladder": {"variants": [
-                {"properties": {"facing": "north"}, "apply": {"model": "ladder"}},
-                {"properties": {"facing": "east"}, "apply": {"model": "ladder", "y": 90}},
-                {"properties": {"facing": "south"}, "apply": {"model": "ladder", "y": 180}},
-                {"properties": {"facing": "west"}, "apply": {"model": "ladder", "y": 270}}
+            r#"{"minecraft:ladder": {"variants": [
+                {"properties": {"facing": "north"}, "apply": {"model": "minecraft:block/ladder"}},
+                {"properties": {"facing": "east"}, "apply": {"model": "minecraft:block/ladder", "y": 90}},
+                {"properties": {"facing": "south"}, "apply": {"model": "minecraft:block/ladder", "y": 180}},
+                {"properties": {"facing": "west"}, "apply": {"model": "minecraft:block/ladder", "y": 270}}
             ]}}"#,
         )
         .unwrap();
@@ -1484,7 +1490,11 @@ mod tests {
         for face in [Face::North, Face::East, Face::South, Face::West] {
             // Upright against the hit face, facing out of the wall.
             let placed = resting_on(&ladder, face, IVec3::ZERO, &models);
-            assert_eq!(placed, state("ladder", &[("facing", face.name())]), "{face:?}");
+            assert_eq!(
+                placed,
+                state("ladder", &[("facing", face.name())]),
+                "{face:?}"
+            );
         }
         std::fs::remove_dir_all(dir).ok();
     }
@@ -1553,9 +1563,9 @@ mod tests {
         .unwrap();
         std::fs::write(
             dir.join(crate::constants::MODELS_MANIFEST_FILE),
-            r#"{"stairs": {"file_name": "stairs.json", "parent": null,
-                "textures": {"bottom": "bottom", "top": "top", "side": "side"},
-                "elements_from": "stairs"}}"#,
+            r#"{"minecraft:block/stairs": {"file_name": "stairs.json", "parent": null,
+                "textures": {"bottom": "minecraft:block/bottom", "top": "minecraft:block/top", "side": "minecraft:block/side"},
+                "elements_from": "minecraft:block/stairs"}}"#,
         )
         .unwrap();
         let mut variants = Vec::new();
@@ -1564,13 +1574,16 @@ mod tests {
                 variants.push(format!(
                     r#"{{"properties": {{"facing": "{facing}", "half": "{half}",
                         "shape": "straight"}},
-                        "apply": {{"model": "stairs", "x": {x}, "y": {y}}}}}"#
+                        "apply": {{"model": "minecraft:block/stairs", "x": {x}, "y": {y}}}}}"#
                 ));
             }
         }
         std::fs::write(
             dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
-            format!(r#"{{"stairs": {{"variants": [{}]}}}}"#, variants.join(",")),
+            format!(
+                r#"{{"minecraft:stairs": {{"variants": [{}]}}}}"#,
+                variants.join(",")
+            ),
         )
         .unwrap();
         (ModelLibrary::from_cache_dir(&dir), dir)
@@ -1592,7 +1605,10 @@ mod tests {
         let on_its_back =
             stair("east", "bottom").with_turn(StateRotation::quarter_turn(Face::North));
         let written = written_state(&on_its_back, &models);
-        assert_eq!(written.properties.get("half").map(String::as_str), Some("top"));
+        assert_eq!(
+            written.properties.get("half").map(String::as_str),
+            Some("top")
+        );
 
         // Whichever way a stair is turned, when one of the stair's own
         // states fills the space it does, it is written as such a state. A
@@ -1618,8 +1634,7 @@ mod tests {
                     let written = written_state(&turned, &models);
                     assert!(written.turn().is_identity(), "{turned:?}");
                     let has_state = variants.iter().any(|variant| {
-                        shape_of(&BlockState::new("stairs", variant.clone()))
-                            == shape_of(&turned)
+                        shape_of(&BlockState::new("stairs", variant.clone())) == shape_of(&turned)
                     });
                     if has_state {
                         matched += 1;
@@ -1642,7 +1657,10 @@ mod tests {
         let door = state("door", &[("facing", "east")]);
         // Turned about the vertical: the variant that draws it.
         let spun = door.with_turn(StateRotation::quarter_turn(Face::Up));
-        assert_eq!(written_state(&spun, &models), state("door", &[("facing", "south")]));
+        assert_eq!(
+            written_state(&spun, &models),
+            state("door", &[("facing", "south")])
+        );
         // A `facing` the door has no variant for, turned back upright.
         let stood = state("door", &[("facing", "up")])
             .with_turn(StateRotation::between(Face::Up, Face::East));
@@ -1668,7 +1686,10 @@ mod tests {
             assert_eq!(written_state(&turned, &models), facing(wall));
         }
         assert_eq!(
-            written_state(&facing("west").with_turn(StateRotation::quarter_turn(Face::Up)), &models),
+            written_state(
+                &facing("west").with_turn(StateRotation::quarter_turn(Face::Up)),
+                &models
+            ),
             facing("north")
         );
         // Upside down on the east wall: no state draws it, and it is

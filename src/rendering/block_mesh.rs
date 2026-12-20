@@ -147,7 +147,11 @@ pub fn drawn_shape(block: &Block) -> std::collections::BTreeSet<[i16; 3]> {
             let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
             for corner in 0..8 {
                 let pick = |axis: usize| {
-                    if corner >> axis & 1 == 0 { from[axis] } else { to[axis] }
+                    if corner >> axis & 1 == 0 {
+                        from[axis]
+                    } else {
+                        to[axis]
+                    }
                 };
                 let mut p = Vec3::new(pick(0), pick(1), pick(2));
                 if let Some(rotation) = element.rotation() {
@@ -456,60 +460,60 @@ mod tests {
         fs::write(
             dir.join(crate::constants::MODELS_MANIFEST_FILE),
             r##"{
-                "cube": {
+                "minecraft:block/cube": {
                     "file_name": "cube.json",
                     "parent": null,
                     "textures": {},
-                    "elements_from": "cube"
+                    "elements_from": "minecraft:block/cube"
                 },
-                "cube_all": {
+                "minecraft:block/cube_all": {
                     "file_name": "cube_all.json",
-                    "parent": "cube",
+                    "parent": "minecraft:block/cube",
                     "textures": {
                         "down": "#all", "east": "#all", "north": "#all", "particle": "#all",
                         "south": "#all", "up": "#all", "west": "#all"
                     },
-                    "elements_from": "cube"
+                    "elements_from": "minecraft:block/cube"
                 },
-                "cube_column": {
+                "minecraft:block/cube_column": {
                     "file_name": "cube_column.json",
-                    "parent": "cube",
+                    "parent": "minecraft:block/cube",
                     "textures": {
                         "down": "#end", "up": "#end",
                         "north": "#side", "south": "#side", "west": "#side", "east": "#side",
                         "particle": "#side"
                     },
-                    "elements_from": "cube"
+                    "elements_from": "minecraft:block/cube"
                 },
-                "stone": {
+                "minecraft:block/stone": {
                     "file_name": "stone.json",
-                    "parent": "cube_all",
-                    "textures": { "all": "stone" },
-                    "elements_from": "cube"
+                    "parent": "minecraft:block/cube_all",
+                    "textures": { "all": "minecraft:block/stone" },
+                    "elements_from": "minecraft:block/cube"
                 },
-                "quartz_pillar": {
+                "minecraft:block/quartz_pillar": {
                     "file_name": "quartz_pillar.json",
-                    "parent": "cube_column",
-                    "textures": { "end": "quartz_pillar_top", "side": "quartz_pillar" },
-                    "elements_from": "cube"
+                    "parent": "minecraft:block/cube_column",
+                    "textures": { "end": "minecraft:block/quartz_pillar_top", "side": "minecraft:block/quartz_pillar" },
+                    "elements_from": "minecraft:block/cube"
                 },
-                "chest": {
+                "minecraft:block/chest": {
                     "file_name": "chest.json",
                     "parent": null,
-                    "textures": { "particle": "oak_planks" },
+                    "textures": { "particle": "minecraft:block/oak_planks" },
                     "elements_from": null
                 },
-                "shulker_box": {
+                "minecraft:block/shulker_box": {
                     "file_name": "shulker_box.json",
                     "parent": null,
-                    "textures": { "particle": "shulker_box" },
+                    "textures": { "particle": "minecraft:block/shulker_box" },
                     "elements_from": null
                 },
-                "cross": {
+                "minecraft:block/cross": {
                     "file_name": "cross.json",
                     "parent": null,
-                    "textures": { "cross": "short_grass" },
-                    "elements_from": "cross"
+                    "textures": { "cross": "minecraft:block/short_grass" },
+                    "elements_from": "minecraft:block/cross"
                 }
             }"##,
         )
@@ -547,8 +551,11 @@ mod tests {
         let block = resolve_block(&library, "minecraft:stone", BTreeMap::new());
         assert_eq!(block.name(), "minecraft:stone");
         assert!(block.properties().is_empty());
-        assert_eq!(block.texture_keys(), vec!["stone".to_owned()]);
-        assert_eq!(block.parts()[0].model(), "stone");
+        assert_eq!(
+            block.texture_keys(),
+            vec!["minecraft:block/stone".to_owned()]
+        );
+        assert_eq!(block.parts()[0].model(), "minecraft:block/stone");
         assert_eq!(
             block.block_type(),
             BlockType::Basic(crate::models::BasicBlock::All)
@@ -645,7 +652,10 @@ mod tests {
         let (dir, library) = library();
         let stone = resolve_block(&library, "minecraft:stone", BTreeMap::new());
         assert_eq!(stone.occlusion_mask(|_| false), 0b11_1111);
-        assert_eq!(stone.occlusion_mask(|key| key == "stone"), 0);
+        assert_eq!(
+            stone.occlusion_mask(|key| key == "minecraft:block/stone"),
+            0
+        );
         let cross = resolve_block(&library, "minecraft:cross", BTreeMap::new());
         assert_eq!(cross.occlusion_mask(|_| false), 0);
         let chest = resolve_block(&library, "minecraft:chest", BTreeMap::new());
@@ -664,7 +674,7 @@ mod tests {
         assert!(
             block
                 .texture_keys()
-                .contains(&"chest_normal_lid_up".to_owned())
+                .contains(&"minecraft:entity/chest_normal_lid_up".to_owned())
         );
         // Base, lid and lock, five drawn faces each.
         let mesh = place_once(&block, IVec3::new(2, 0, 0));
@@ -691,7 +701,10 @@ mod tests {
         let (dir, library) = library();
         let block = resolve_block(&library, "minecraft:shulker_box", BTreeMap::new());
         assert_eq!(block.block_type(), BlockType::BlockEntity);
-        assert_eq!(block.particle_texture(), Some("shulker_box"));
+        assert_eq!(
+            block.particle_texture(),
+            Some("minecraft:block/shulker_box")
+        );
         let mesh = place_once(&block, IVec3::new(2, 0, 0));
         assert_eq!(mesh.vertices.len(), 24);
         let (min, max) = bounds(&mesh);

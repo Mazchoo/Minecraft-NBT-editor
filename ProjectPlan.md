@@ -33,8 +33,31 @@ graph TD
 | Asset models | Model JSONs from the jar: cuboid elements (0-16 coordinates) and texture slots, with `parent` inheritance |
 | Render mesh | Vertex/index buffers and a 2D texture array of pages, each a grid of texture tiles |
 
-A palette entry is looked up by the stem of its `Name` (`minecraft:quartz_pillar` → `quartz_pillar`)
-in the blockstate cache, which names the models its `Properties` select (4.2).
+A palette entry is looked up by its `Name` (`minecraft:quartz_pillar`) in the blockstate cache,
+which names the models its `Properties` select (4.2).
+
+### 2.1. Resource Ids
+
+Every block, model and texture is keyed by its namespaced id, as Minecraft writes it, so that a
+mod's resources sit beside vanilla's without replacing them.
+
+| Resource | Id | Cached file |
+| --- | --- | --- |
+| Block | `minecraft:quartz_pillar` | none: one entry of the blockstate manifest |
+| Model | `minecraft:block/quartz_pillar` | `model_cache/minecraft/block/quartz_pillar.json` |
+| Texture | `minecraft:block/quartz_pillar_top` | `texture_cache/minecraft/block/quartz_pillar_top.png` |
+
+*   An id written without a namespace is in `minecraft`, whichever namespace the file naming it is
+    in.
+*   A cached file sits in the folders its id names: `{namespace}/{path}.{extension}`. Folders
+    under `block/` are kept (`create:block/palettes/tile`).
+*   A jar entry whose namespace or path could name a file outside the cache directory (`..`, an
+    empty part, `:` and the other characters Windows forbids) is skipped.
+*   Hand-built geometry, tints and the other behaviour of `CustomBlockKey` (5.1) apply to
+    `minecraft` blocks only. `create:chest` is an ordinary block.
+*   The block picker and the hotbar show a `minecraft` block without its namespace (`oak_log`) and
+    any other block by its whole id. The search looks at the name as shown.
+*   **Module:** `src/resource_id.rs`.
 
 ---
 
@@ -42,9 +65,9 @@ in the blockstate cache, which names the models its `Properties` select (4.2).
 
 Imported once from a client `.jar` (the only supported source) and read back on demand.
 
-*   **Extraction.** Entries matching `assets/{namespace}/textures/block/{file}.{png|bmp|jpg}` are
-    written to `./texture_cache/` under their original name.
-*   **Entity tiles.** These `assets/{namespace}/textures/{path}.png` entries are entity atlases.
+*   **Extraction.** Entries matching `assets/{namespace}/textures/block/{path}.{png|bmp|jpg}`, at
+    any depth under `block/`, are written to `./texture_cache/{namespace}/block/{path}`.
+*   **Entity tiles.** These `assets/minecraft/textures/{path}.png` entries are entity atlases.
     Each is cut into one file per unwrapped box face, the face at the top-left of a 16x16 square,
     one texel per model unit. A file wider than its layout is the layout scaled up, and so are its
     tiles.
@@ -58,12 +81,14 @@ Imported once from a client `.jar` (the only supported source) and read back on 
     | `entity/enderdragon/dragon` | 256 | `head_dragon_{part}_{face}` |
 
     `{face}` is the face as unwrapped in the atlas (`ModelPart` order), not the side it is drawn on.
+    The texture id of a tile is `minecraft:entity/{key}`.
 *   **End portal surface.** `entity/end_portal` and `environment/end_sky` are baked into one
-    16x16 texture, `end_portal_surface`: the sky weighted by the first colour of vanilla's end
+    16x16 texture, `minecraft:entity/end_portal_surface`: the sky weighted by the first colour of vanilla's end
     portal shader, plus one window of the star texture per further colour, each texel the brightest
     of a 2x2 square.
-*   **Key.** The file stem (`glass`). One key, one file.
-*   **Record.** `Texture { file_name, format, has_alpha }`. `has_alpha` is set at extraction if any
+*   **Key.** The texture id (`minecraft:block/glass`, 2.1). One key, one file.
+*   **Record.** `Texture { file_name, format, has_alpha }`. `file_name` is the path inside the
+    cache directory (`minecraft/block/glass.png`). `has_alpha` is set at extraction if any
     pixel has alpha below 255; `bmp` and `jpg` are always `false`.
 *   **Manifest.** `./_textures.cache.json`, key → record. Loaded at startup; missing or invalid
     means an empty library until a jar is imported.
@@ -80,34 +105,40 @@ Imported once from a client `.jar` (the only supported source) and read back on 
 
 Imported from the same jar walk as textures.
 
-*   **Extraction.** Entries matching `assets/{namespace}/models/block/{file}.json` (no nested paths)
-    are written to `./model_cache/`.
-*   **Key.** The file stem (`quartz_pillar`). Every id inside a model (parents, textures) is reduced
-    to its stem at extraction.
+*   **Extraction.** Entries matching `assets/{namespace}/models/block/{path}.json`, at any depth
+    under `block/`, are written to `./model_cache/{namespace}/block/{path}.json`.
+*   **Key.** The model id (`minecraft:quartz_pillar`'s model is `minecraft:block/quartz_pillar`,
+    2.1). Every id inside a model (parents, textures) has its namespace written out at extraction.
 *   **Record.** `BlockModel { file_name, parent, textures, elements_from }`:
-    *   `parent`: parent model stem, `None` for roots.
-    *   `textures`: slot → texture key or `#slot` indirection, as declared.
-    *   `elements_from`: stem of the nearest model in the chain that declares `elements`; `None`
+    *   `file_name`: the path inside the cache directory.
+    *   `parent`: parent model id, `None` for roots.
+    *   `textures`: slot → texture id or `#slot` indirection, as declared.
+    *   `elements_from`: id of the nearest model in the chain that declares `elements`; `None`
         when the chain has no geometry. Computed in a second pass after the walk.
 *   **Manifest.** `./_models.cache.json`, key → record, slot order stable.
 
 ```json
 {
-  "quartz_pillar": {
-    "file_name": "quartz_pillar.json",
-    "parent": "cube_column",
-    "textures": { "end": "quartz_pillar_top", "side": "quartz_pillar" },
-    "elements_from": "cube"
+  "minecraft:block/quartz_pillar": {
+    "file_name": "minecraft/block/quartz_pillar.json",
+    "parent": "minecraft:block/cube_column",
+    "textures": {
+      "end": "minecraft:block/quartz_pillar_top",
+      "side": "minecraft:block/quartz_pillar"
+    },
+    "elements_from": "minecraft:block/cube"
   },
-  "chest": {
-    "file_name": "chest.json",
+  "minecraft:block/chest": {
+    "file_name": "minecraft/block/chest.json",
     "parent": null,
-    "textures": { "particle": "oak_planks" },
+    "textures": { "particle": "minecraft:block/oak_planks" },
     "elements_from": null
   }
 }
 ```
 
+*   **Stale files.** After an import, every file in a cache directory that the new manifest does
+    not name is removed, at any depth, with the folders that leaves empty.
 *   **Reload.** The manifest is reloaded when its modification time changes, except during a jar
     import.
     A watcher thread checks the modification times, so the UI thread never waits on the disk to
@@ -131,10 +162,11 @@ Imported from the same jar walk as textures.
 
 `ModelLibrary::resolve(name, properties)` returns a `ResolvedBlock`, memoised per (name, properties):
 
-1. Look up the name's stem in the blockstate cache and select the models for the properties
+1. Look up the name in the blockstate cache and select the models for the properties
    (4.2). Each selected model becomes one part, with the blockstate's `x`, `y` and `uvlock`.
-2. A block with no definition uses the model of the same name. Wall signs then map to the
-   standing sign's model and every banner to `banner` when they have no model of their own.
+2. A block with no definition uses the model of the same name (`{namespace}:block/{name}`).
+   Vanilla's wall signs then map to the standing sign's model and its banners to `banner` when
+   they have no model of their own.
 3. Per part, walk the parent chain (depth cap 32), merging texture dictionaries child-first and
    following `#slot` indirections. An unresolved slot is left empty and draws the missing texture.
 4. Read the elements from `elements_from` and bind each face's texture to a `TextureLibrary` key.
@@ -144,10 +176,10 @@ Imported from the same jar walk as textures.
 
 ### 4.2. Blockstates
 
-*   **Extraction.** Entries matching `assets/{namespace}/blockstates/{file}.json`.
-*   **Key.** The file stem, which is the block name without its namespace (`redstone_wire`).
-*   **Record.** `BlockDefinition`, with model ids reduced to stems and weighted model lists reduced
-    to their first entry:
+*   **Extraction.** Entries matching `assets/{namespace}/blockstates/{path}.json`.
+*   **Key.** The block id (`minecraft:redstone_wire`, 2.1).
+*   **Record.** `BlockDefinition`, with the namespace of each model id written out and weighted
+    model lists reduced to their first entry:
     *   `Variants`: a list of `{ properties, apply }`. One model per state.
     *   `Multipart`: a list of `{ when, apply }`. `when` is a property test (each property against
         a list of allowed values), `Or`, `And`, or absent.
@@ -165,8 +197,8 @@ Imported from the same jar walk as textures.
 *   **Module:** `src/block_models/block_definition.rs`.
 
 Caches imported before blockstates were kept have no definitions: every block then uses the model
-of the same name, and the picker lists model stems. The ribbon then shows a notice to set the jar
-again.
+of the same name, and the picker lists the blocks the models are named after. The ribbon then shows
+a notice to set the jar again.
 
 ---
 
@@ -205,8 +237,10 @@ A `Block` is one palette entry: `name`, `properties`, `block_type`, `parts` and 
 | `EndPortal(EndPortalKind)` | no geometry, `end_portal` / `end_gateway` | hand-built box |
 | `Liquid` | no geometry, `water` / `lava` / `bubble_column` | full cube |
 | `BlockEntity` | any other block with no geometry | inset placeholder cube |
-| `Basic(BasicBlock)` | parent `cube_all` or `cube_column`, no property rotation | full-cube fast path |
+| `Basic(BasicBlock)` | parent `minecraft:block/cube_all` or `minecraft:block/cube_column`, no property rotation | full-cube fast path |
 | `Elements` | everything else | element list |
+
+The block names in these conditions are those of `minecraft` blocks (2.1).
 
 ### 5.2. Coordinates
 
@@ -476,7 +510,7 @@ Each edit is a `Transaction`. `History` applies it, keeps the last `Config::undo
 The world mirrors the structure file:
 
 *   **Palette.** `Vec<BlockState { name, properties }>`, matching NBT `Name` and `Properties`.
-    Names are namespaced; a picker stem without one gets `minecraft:`. The default state has no
+    Names are namespaced; a name written without one gets `minecraft:`. The default state has no
     properties. Entries are only appended, so indices are stable.
 *   **Blocks.** Cell → palette index (`state`).
 
@@ -503,7 +537,8 @@ not moved.
 
 ### 6.5. Block Picker and Variants
 
-*   The right panel lists each block once, by blockstate key, whatever its variants.
+*   The right panel lists each block once, by block id, whatever its variants. A `minecraft`
+    block is listed and searched for without its namespace, any other by its whole id (2.1).
 *   Selecting a block lists its states (4.2) and starts on an unrotated variant, or for a
     multipart block the first combination that draws a model. A multipart block's `down`
     property varies slowest with `true` first, so it starts attached to the block below: a chorus
@@ -679,7 +714,8 @@ Wavefront `.obj` file. Cavities are left out.
 *   **Geometry.** Quads wound counter-clockwise from outside, in world coordinates, one block per
     unit. Positions and texture coordinates are rounded to `1 / OBJ_UNITS_PER_BLOCK` and each
     distinct one is written once.
-*   **Materials.** `<name>.mtl` beside the file, one material per texture and tint. Each has a
+*   **Materials.** `<name>.mtl` beside the file, one material per texture and tint, named after
+    the texture's file stem, with its namespace in front when that is not `minecraft`. Each has a
     PNG in `<name>_textures/`, with the tint multiplied in; an animated texture gives its first
     frame. Directional shading is not written.
 *   **Module:** `src/export/obj.rs`.
@@ -729,5 +765,4 @@ There are also layers to classify blocks and entities and determine individual b
 
 ## Open Issues
 
-- Resources need to use a namespace folder and not just one folder
 - Support mods block import

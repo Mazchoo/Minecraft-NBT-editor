@@ -47,7 +47,11 @@ pub const CHEST_ATLAS_SIZE: u32 = 64;
 /// Prefix of the texture keys of tiles cut from chest atlases.
 pub const CHEST_TILE_PREFIX: &str = "chest";
 
-/// Folder, under `textures/`, of the entity textures cut into tiles.
+/// Folder, under `models/` and `textures/`, of block models and textures.
+pub const BLOCK_ASSET_DIR: &str = "block";
+
+/// Folder, under `textures/`, of the entity textures cut into tiles, and
+/// the folder of the texture keys of those tiles.
 pub const ENTITY_TEXTURE_DIR: &str = "entity";
 
 /// Chest atlases, under `textures/`; one file per material and half.
@@ -91,7 +95,7 @@ pub const END_PORTAL_SKY_TEXTURE: &str = "environment/end_sky";
 
 /// Texture key of the surface baked from [`END_PORTAL_STARS_TEXTURE`] and
 /// [`END_PORTAL_SKY_TEXTURE`].
-pub const END_PORTAL_SURFACE_TEXTURE: &str = "end_portal_surface";
+pub const END_PORTAL_SURFACE_TEXTURE: &str = "minecraft:entity/end_portal_surface";
 
 /// Colour of the backdrop, then of each star layer, as vanilla's end portal
 /// shader weights them.
@@ -154,15 +158,22 @@ pub const DRAGON_HEAD_SCALE: f32 = 0.75;
 pub const HEAD_HAT_INFLATE: f32 = 0.25;
 
 /// Block texture of the top of a bell: 8x8 texels at the top-left.
-pub const BELL_TOP_TEXTURE: &str = "bell_top";
+pub const BELL_TOP_TEXTURE: &str = "minecraft:block/bell_top";
 
 /// Block texture of a side of a bell: the 6x7 body above the 8x2 lip.
-pub const BELL_SIDE_TEXTURE: &str = "bell_side";
+pub const BELL_SIDE_TEXTURE: &str = "minecraft:block/bell_side";
 
 /// Block texture of the underside of a bell: 8x8 texels at the top-left.
-pub const BELL_BOTTOM_TEXTURE: &str = "bell_bottom";
+pub const BELL_BOTTOM_TEXTURE: &str = "minecraft:block/bell_bottom";
 
-/// Namespace assumed for a block id written without one, as Minecraft does.
+/// Model every full cube with one texture has as its parent.
+pub const CUBE_ALL_MODEL: &str = "minecraft:block/cube_all";
+
+/// Model every full cube with an end and a side texture has as its parent.
+pub const CUBE_COLUMN_MODEL: &str = "minecraft:block/cube_column";
+
+/// Namespace of vanilla's blocks, and the one assumed for an id written
+/// without a namespace, as Minecraft does.
 pub const DEFAULT_NAMESPACE: &str = "minecraft";
 
 /// Blockstate property naming a crop's growth stage.

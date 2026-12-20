@@ -250,10 +250,10 @@ mod tests {
         assert!(close(min, [4.0, 0.0, 4.0]) && close(max, [12.0, 8.0, 12.0]));
         // Laid out facing south, then swung half a turn.
         let face = elements[0].faces()[Face::South.index()].as_ref().unwrap();
-        assert_eq!(face.texture(), "head_creeper_head_north");
+        assert_eq!(face.texture(), "minecraft:entity/head_creeper_head_north");
         assert_eq!(elements[0].rotation().unwrap().angle(), 180.0);
         let top = elements[0].faces()[Face::Up.index()].as_ref().unwrap();
-        assert_eq!(top.texture(), "head_creeper_head_down");
+        assert_eq!(top.texture(), "minecraft:entity/head_creeper_head_down");
     }
 
     #[test]
@@ -264,7 +264,7 @@ mod tests {
         let (min, max) = bounds(&elements[0]);
         assert!(close(min, [0.0, 4.0, 4.0]) && close(max, [8.0, 12.0, 12.0]));
         let face = elements[0].faces()[Face::South.index()].as_ref().unwrap();
-        assert_eq!(face.texture(), "head_zombie_head_north");
+        assert_eq!(face.texture(), "minecraft:entity/head_zombie_head_north");
         // The face is the south side swung round to the east.
         assert_eq!(elements[0].rotation().unwrap().angle(), 90.0);
         let (hat_min, hat_max) = bounds(&elements[1]);
@@ -281,6 +281,9 @@ mod tests {
         let (_, lip_max) = bounds(&elements[0]);
         assert!(lip_max.z > 16.0, "rotation 8 faces south");
         let face = elements[1].faces()[Face::South.index()].as_ref().unwrap();
-        assert_eq!(face.texture(), "head_dragon_upper_head_north");
+        assert_eq!(
+            face.texture(),
+            "minecraft:entity/head_dragon_upper_head_north"
+        );
     }
 }

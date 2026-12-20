@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 
 use eframe::egui;
 
-use crate::block_models::{ModelLibrary, asset_stem};
+use crate::block_models::ModelLibrary;
 use crate::models::{Block, Face, StateRotation};
+use crate::resource_id::{display_name, resource_id};
 use crate::textures::TextureLibrary;
 use crate::variants_constants::TURN_PROPERTY;
 use crate::world::BlockState;
@@ -25,7 +26,7 @@ const ICON_FACES: [Face; 6] = [
 ];
 
 pub struct CurrentBlock {
-    /// The block chosen in the block picker.
+    /// The id of the block chosen in the block picker.
     picked: Option<String>,
     /// Every state of [`Self::picked`]. Tab steps through them.
     variants: Vec<BTreeMap<String, String>>,
@@ -127,7 +128,7 @@ impl CurrentBlock {
         if self.state.as_ref() == Some(state) {
             return false;
         }
-        let block = asset_stem(&state.name);
+        let block = resource_id(&state.name);
         if self.picked.as_deref() != Some(block.as_str()) {
             if !models.has_block(&block) {
                 return false;
@@ -162,7 +163,8 @@ impl CurrentBlock {
         })
     }
 
-    /// The current block as the hotbar states it: its name, its variant,
+    /// The current block as the hotbar states it: its name, without the
+    /// `minecraft` namespace, its variant,
     /// with its position among the variants while it is the one chosen with
     /// Tab, and its rotation.
     pub fn label(&self) -> String {
@@ -179,7 +181,7 @@ impl CurrentBlock {
         };
         format!(
             "{}{position} [{}], rotation: {}",
-            asset_stem(&state.name),
+            display_name(&state.name),
             variant_label(&properties),
             rotation_label(state.turn())
         )
@@ -256,13 +258,8 @@ fn icon_image(
             .find(|face| !face.texture().is_empty())
     });
     let (image, tint) = match (face, block.particle_texture()) {
-        (Some(face), _) => (
-            textures.get(face.texture()),
-            block.tint(face.tint_index()),
-        ),
-        (None, Some(particle)) if !particle.is_empty() => {
-            (textures.get(particle), [u8::MAX; 4])
-        }
+        (Some(face), _) => (textures.get(face.texture()), block.tint(face.tint_index())),
+        (None, Some(particle)) if !particle.is_empty() => (textures.get(particle), [u8::MAX; 4]),
         (None, _) => (textures.missing_image(), [u8::MAX; 4]),
     };
     // Frames of an animated texture are stacked downwards.
@@ -299,11 +296,11 @@ mod tests {
         std::fs::write(
             dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
             r#"{
-                "stone": {"variants": [{"properties": {}, "apply": {"model": "stone"}}]},
-                "log": {"variants": [
-                    {"properties": {"axis": "y"}, "apply": {"model": "log"}},
-                    {"properties": {"axis": "z"}, "apply": {"model": "log", "x": 90}},
-                    {"properties": {"axis": "x"}, "apply": {"model": "log", "x": 90, "y": 90}}
+                "minecraft:stone": {"variants": [{"properties": {}, "apply": {"model": "minecraft:block/stone"}}]},
+                "minecraft:log": {"variants": [
+                    {"properties": {"axis": "y"}, "apply": {"model": "minecraft:block/log"}},
+                    {"properties": {"axis": "z"}, "apply": {"model": "minecraft:block/log", "x": 90}},
+                    {"properties": {"axis": "x"}, "apply": {"model": "minecraft:block/log", "x": 90, "y": 90}}
                 ]}
             }"#,
         )
@@ -336,7 +333,7 @@ mod tests {
         assert_eq!(current.state(), None);
         assert_eq!(current.label(), "Block: none");
 
-        *current.picked_mut() = Some("log".to_owned());
+        *current.picked_mut() = Some("minecraft:log".to_owned());
         current.update(&models);
         let first = current.state().cloned().expect("a picked block is current");
         assert_eq!(Some(&first), current.chosen_state().as_ref());
@@ -352,15 +349,19 @@ mod tests {
     #[test]
     fn a_placed_block_stays_current_with_its_variant_and_rotation() {
         let models = models();
-        let mut current = picked("log", &models);
+        let mut current = picked("minecraft:log", &models);
         let chosen = current.chosen_state();
-        let turned = state("log", &[("axis", "x")])
-            .with_turn(StateRotation::quarter_turn(Face::North));
+        let turned =
+            state("log", &[("axis", "x")]).with_turn(StateRotation::quarter_turn(Face::North));
 
         assert!(current.placed(&turned, &models));
         assert!(!current.placed(&turned, &models));
         assert_eq!(current.state(), Some(&turned));
-        assert!(current.label().starts_with("log [axis=x], rotation: top to "));
+        assert!(
+            current
+                .label()
+                .starts_with("log [axis=x], rotation: top to ")
+        );
         // The variant chosen with Tab is kept for the Extend tool, and
         // nothing is listed again.
         assert_eq!(current.chosen_state(), chosen);
@@ -377,11 +378,11 @@ mod tests {
     #[test]
     fn placing_another_block_picks_it_when_the_picker_lists_it() {
         let models = models();
-        let mut current = picked("stone", &models);
+        let mut current = picked("minecraft:stone", &models);
 
         let log = state("log", &[("axis", "x")]);
         assert!(current.placed(&log, &models));
-        assert_eq!(current.picked_mut().as_deref(), Some("log"));
+        assert_eq!(current.picked_mut().as_deref(), Some("minecraft:log"));
         assert_eq!(current.chosen_state(), Some(log.clone()));
         current.update(&models);
         assert_eq!(current.state(), Some(&log));
@@ -394,7 +395,7 @@ mod tests {
     #[test]
     fn a_block_the_caches_no_longer_list_is_dropped() {
         let models = models();
-        let mut current = picked("gone", &models);
+        let mut current = picked("minecraft:gone", &models);
         assert!(current.state().is_some());
         current.caches_changed(&models);
         current.update(&models);

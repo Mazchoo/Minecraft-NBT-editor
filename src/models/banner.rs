@@ -10,6 +10,7 @@ use super::element::Element;
 use super::sign::{facing_yaw, rotation_yaw, wood_box};
 use crate::constants::DEFAULT_DYE_COLOUR;
 use crate::custom_block_keys::CustomBlockKey;
+use crate::resource_id::vanilla_block_asset;
 
 /// Vanilla scales the banner entity model by 2/3.
 const BANNER_SCALE: f32 = 2.0 / 3.0;
@@ -127,7 +128,7 @@ pub(crate) fn flag_texture(name: &str) -> String {
         .and_then(|key| key.member(name))
         .filter(|color| !color.is_empty())
         .unwrap_or(DEFAULT_DYE_COLOUR);
-    format!("{color}_wool")
+    vanilla_block_asset(&format!("{color}_wool"))
 }
 
 #[cfg(test)]
@@ -176,12 +177,18 @@ mod tests {
         );
         assert_eq!(BannerKind::from_name("banner"), Some(BannerKind::Standing));
         assert_eq!(BannerKind::from_name("minecraft:oak_sign"), None);
-        assert_eq!(flag_texture("minecraft:white_banner"), "white_wool");
+        assert_eq!(
+            flag_texture("minecraft:white_banner"),
+            "minecraft:block/white_wool"
+        );
         assert_eq!(
             flag_texture("minecraft:light_blue_wall_banner"),
-            "light_blue_wool"
+            "minecraft:block/light_blue_wool"
         );
-        assert_eq!(flag_texture("minecraft:banner"), "white_wool");
+        assert_eq!(
+            flag_texture("minecraft:banner"),
+            "minecraft:block/white_wool"
+        );
     }
 
     #[test]

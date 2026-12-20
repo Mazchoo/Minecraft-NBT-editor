@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 
 use glam::IVec3;
 
-use crate::constants::DEFAULT_NAMESPACE;
 use crate::models::has_fence_structure::has_fence_structure;
 use crate::models::has_stairs_structure::has_stairs_structure;
 use crate::models::has_wall_structure::has_wall_structure;
 use crate::models::{Face, StateRotation};
+use crate::resource_id::resource_id;
 use crate::variants_constants::{
     AXIS_PROPERTY, FACING_PROPERTY, FALSE_VALUE, FLIPPED_VALUES, HALF_BOTTOM, HALF_PROPERTY,
     HALF_TOP, IMPLICIT_FACINGS, ROTATION_PROPERTY, ROTATION_STEPS, SHAPE_PROPERTY, SIDE_PROPERTIES,
@@ -27,7 +27,7 @@ pub struct BlockState {
 
 impl BlockState {
     /// The default state of block `id`. An id without a namespace, such as a
-    /// right-sidebar model stem, is taken to be in `minecraft`.
+    /// name typed in a test, is taken to be in `minecraft`.
     #[cfg(test)]
     pub fn default_of(id: &str) -> Self {
         Self::new(id, BTreeMap::new())
@@ -36,12 +36,10 @@ impl BlockState {
     /// The state of block `id` with `properties`. An id without a namespace
     /// is taken to be in `minecraft`.
     pub fn new(id: &str, properties: BTreeMap<String, String>) -> Self {
-        let name = if id.contains(':') {
-            id.to_owned()
-        } else {
-            format!("{DEFAULT_NAMESPACE}:{id}")
-        };
-        Self { name, properties }
+        Self {
+            name: resource_id(id),
+            properties,
+        }
     }
 
     /// This state turned about the axis through `about`, clockwise as seen

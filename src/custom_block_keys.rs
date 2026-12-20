@@ -2,6 +2,7 @@
 //! hand-built geometry, shared models and blocks that draw nothing.
 
 use crate::constants::{BED_FOOT_PART, BED_HEAD_PART, BED_PART_PROPERTY};
+use crate::resource_id::vanilla_path;
 
 macro_rules! custom_block_keys {
     ($($(#[$doc:meta])* $variant:ident => $key:literal,)*) => {
@@ -123,10 +124,11 @@ custom_block_keys! {
 }
 
 impl CustomBlockKey {
-    /// Recognises a block name (`minecraft:oak_wall_sign`). Single blocks are
-    /// tried before families.
+    /// Recognises a vanilla block name (`minecraft:oak_wall_sign`). Single
+    /// blocks are tried before families. A block of another namespace is
+    /// never one of these, whatever it is called.
     pub fn from_name(name: &str) -> Option<Self> {
-        let stem = block_stem(name);
+        let stem = vanilla_block(name)?;
         let single = |key: &&Self| !key.is_family() && key.key() == stem;
         let family = |key: &&Self| key.member(stem).is_some();
         Self::ALL
@@ -157,7 +159,7 @@ impl CustomBlockKey {
         if !self.is_family() {
             return None;
         }
-        let rest = block_stem(name).strip_suffix(self.key())?;
+        let rest = vanilla_block(name)?.strip_suffix(self.key())?;
         if rest.is_empty() {
             Some(rest)
         } else {
@@ -187,10 +189,10 @@ impl CustomBlockKey {
     }
 }
 
-/// A block name without its namespace or folder.
-fn block_stem(name: &str) -> &str {
-    let path = name.rsplit_once(':').map(|(_, rest)| rest).unwrap_or(name);
-    path.rsplit_once('/').map(|(_, stem)| stem).unwrap_or(path)
+/// The name of a vanilla block without its namespace. `None` for a block of
+/// another namespace, or a name inside a folder.
+fn vanilla_block(name: &str) -> Option<&str> {
+    vanilla_path(name).filter(|path| !path.contains('/'))
 }
 
 #[cfg(test)]
@@ -209,6 +211,17 @@ mod tests {
         );
         assert_eq!(CustomBlockKey::from_name("minecraft:mushroom_stem"), None);
         assert_eq!(CustomBlockKey::from_name("minecraft:stone"), None);
+    }
+
+    #[test]
+    fn blocks_of_another_namespace_are_never_matched() {
+        assert_eq!(CustomBlockKey::from_name("create:chest"), None);
+        assert_eq!(CustomBlockKey::from_name("create:oak_wall_sign"), None);
+        assert_eq!(
+            CustomBlockKey::WallSign.member("create:oak_wall_sign"),
+            None
+        );
+        assert_eq!(CustomBlockKey::from_name("minecraft:block/chest"), None);
     }
 
     #[test]

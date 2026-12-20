@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::model_json::asset_stem;
 use crate::models::has_fence_structure::has_fence_structure;
 use crate::models::has_stairs_structure::has_stairs_structure;
 use crate::models::has_wall_structure::has_wall_structure;
+use crate::resource_id::resource_id;
 use crate::variants_constants::{
     DOWN_PROPERTY, FACING_PROPERTY, FENCE_RUNS, PROPERTY_VALUE_SETS, SHAPE_PROPERTY,
     SIDE_PROPERTIES, STAIR_SHAPES, STAIR_STRAIGHT, TRUE_VALUE, UP_PROPERTY, WALL_JOINED_HEIGHT,
@@ -15,7 +15,7 @@ use crate::variants_constants::{
 };
 
 /// One `assets/{namespace}/blockstates/{block}.json`, reduced to what the
-/// editor uses. Model ids are stems; weighted model lists keep their first
+/// editor uses. Model ids have their namespace written out; weighted model lists keep their first
 /// entry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -495,7 +495,7 @@ impl RawApply {
             Self::Many(list) => list.into_iter().next()?,
         };
         Some(AppliedModel {
-            model: asset_stem(&raw.model),
+            model: resource_id(&raw.model),
             x: raw.x,
             y: raw.y,
             uvlock: raw.uvlock,
@@ -608,18 +608,18 @@ mod tests {
     #[test]
     fn variant_is_chosen_by_its_properties() {
         let log = log();
-        assert_eq!(models(&log, &[("axis", "y")]), ["oak_log"]);
+        assert_eq!(models(&log, &[("axis", "y")]), ["minecraft:block/oak_log"]);
         let applied = log.select(&props(&[("axis", "x")]))[0];
         assert_eq!(
             (applied.model.as_str(), applied.x, applied.y),
-            ("oak_log_horizontal", 90, 90)
+            ("minecraft:block/oak_log_horizontal", 90, 90)
         );
     }
 
     #[test]
     fn state_without_properties_takes_an_unrotated_variant() {
         let log = log();
-        assert_eq!(models(&log, &[]), ["oak_log"]);
+        assert_eq!(models(&log, &[]), ["minecraft:block/oak_log"]);
         let variants = log.variants(100);
         assert_eq!(variants.len(), 3);
         assert_eq!(
@@ -637,17 +637,24 @@ mod tests {
             ]}]}"#,
         )
         .unwrap();
-        assert_eq!(models(&bamboo, &[("age", "0")]), ["bamboo1_age0"]);
+        assert_eq!(
+            models(&bamboo, &[("age", "0")]),
+            ["minecraft:block/bamboo1_age0"]
+        );
         assert!(models(&bamboo, &[("age", "1")]).is_empty());
     }
 
     #[test]
     fn multipart_draws_every_case_that_holds() {
         let fence = fence();
-        assert_eq!(models(&fence, &[]), ["oak_fence_post"]);
+        assert_eq!(models(&fence, &[]), ["minecraft:block/oak_fence_post"]);
         assert_eq!(
             models(&fence, &[("north", "true"), ("east", "true")]),
-            ["oak_fence_post", "oak_fence_side", "oak_fence_side"]
+            [
+                "minecraft:block/oak_fence_post",
+                "minecraft:block/oak_fence_side",
+                "minecraft:block/oak_fence_side"
+            ]
         );
     }
 
@@ -656,15 +663,18 @@ mod tests {
         let wire = wire();
         assert_eq!(
             models(&wire, &[("east", "none"), ("north", "none")]),
-            ["redstone_dust_dot"]
+            ["minecraft:block/redstone_dust_dot"]
         );
         assert_eq!(
             models(&wire, &[("east", "none"), ("north", "up")]),
-            ["redstone_dust_side0"]
+            ["minecraft:block/redstone_dust_side0"]
         );
         assert_eq!(
             models(&wire, &[("east", "side"), ("north", "up")]),
-            ["redstone_dust_dot", "redstone_dust_side0"]
+            [
+                "minecraft:block/redstone_dust_dot",
+                "minecraft:block/redstone_dust_side0"
+            ]
         );
     }
 

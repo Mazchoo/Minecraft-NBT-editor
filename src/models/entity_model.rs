@@ -20,6 +20,7 @@ use crate::constants::{
     BED_ATLAS_SIZE, BED_TEXTURE_DIR, CHEST_ATLAS_SIZE, CHEST_TEXTURE_DIR, CONDUIT_ATLAS_SIZE,
     CONDUIT_TEXTURE,
 };
+use crate::resource_id::entity_tile;
 
 /// One box of an entity model.
 #[derive(Debug, Clone, Copy)]
@@ -243,7 +244,7 @@ pub(crate) fn atlas_stem(path: &str) -> &str {
 
 /// Texture key of the tile cut for one unwrapped face of a box.
 pub(crate) fn tile_key(prefix: &str, atlas: &str, part: &str, face: Face) -> String {
-    format!("{prefix}_{atlas}_{part}_{}", face.name())
+    entity_tile(&format!("{prefix}_{atlas}_{part}_{}", face.name()))
 }
 
 /// Tiles for every face of `boxes` that `hidden` does not report by box and
@@ -422,7 +423,7 @@ mod tests {
         assert!(element.faces()[Face::Up.index()].is_none());
         let tiles = tiles("p", "a", &[CUBE, CUBE], |_, side| side == Face::Up);
         assert_eq!(tiles.len(), 5);
-        assert_eq!(tiles[0].key, "p_a_cube_down");
+        assert_eq!(tiles[0].key, "minecraft:entity/p_a_cube_down");
     }
 
     #[test]

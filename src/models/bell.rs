@@ -77,10 +77,10 @@ mod tests {
 
         assert!(body.faces()[Face::Down.index()].is_none());
         let side = body.faces()[Face::North.index()].as_ref().unwrap();
-        assert_eq!(side.texture(), "bell_side");
+        assert_eq!(side.texture(), "minecraft:block/bell_side");
         assert_eq!(side.uv(), [1.0, 0.0, 7.0, 7.0]);
         let under = lip.faces()[Face::Down.index()].as_ref().unwrap();
-        assert_eq!(under.texture(), "bell_bottom");
+        assert_eq!(under.texture(), "minecraft:block/bell_bottom");
         let rim = lip.faces()[Face::East.index()].as_ref().unwrap();
         assert_eq!(rim.uv(), [0.0, 7.0, 8.0, 9.0]);
     }

@@ -1,5 +1,10 @@
 use eframe::egui;
 
+use crate::resource_id::display_name;
+
+/// The block picker. `blocks` and `selected_block` are block ids. A block is
+/// listed, and searched for, by its id without the namespace when that is
+/// `minecraft`, and by its whole id otherwise.
 pub fn show(
     ui: &mut egui::Ui,
     search_text: &mut String,
@@ -29,7 +34,7 @@ pub fn show(
     let filtered: Vec<&str> = blocks
         .iter()
         .map(String::as_str)
-        .filter(|block| query.is_empty() || block.to_lowercase().contains(&query))
+        .filter(|block| query.is_empty() || display_name(block).to_lowercase().contains(&query))
         .collect();
 
     if filtered.is_empty() {
@@ -48,7 +53,7 @@ pub fn show(
         for row in row_range {
             let block = filtered[row];
             let selected = selected_block.as_deref() == Some(block);
-            if ui.selectable_label(selected, block).clicked() {
+            if ui.selectable_label(selected, display_name(block)).clicked() {
                 *selected_block = Some(block.to_owned());
             }
         }
