@@ -9,8 +9,8 @@ use image::RgbaImage;
 use crate::block_models::{ModelFiles, ModelLibrary};
 use crate::cache_bundle;
 use crate::config::{CONFIG, Config};
-use crate::current_block::{CurrentBlock, variant_label};
 use crate::constants::{HOTBAR_ICON_SIZE, HOTBAR_LABEL_WIDTH_FRACTION};
+use crate::current_block::{CurrentBlock, variant_label};
 use crate::export;
 use crate::import::jar::{ImportedAssets, JarError, import_from_jar};
 use crate::import::nbt::{self, Imported, StructureError};
@@ -632,12 +632,9 @@ impl eframe::App for App {
         let polled = Instant::now();
 
         egui::Panel::top("ribbon").resizable(false).show(ui, |ui| {
-            let Some(command) = ribbon::show(
-                ui,
-                busy,
-                self.models.needs_reimport(),
-                &self.settings,
-            ) else {
+            let Some(command) =
+                ribbon::show(ui, busy, self.models.needs_reimport(), &self.settings)
+            else {
                 return;
             };
             self.run_command(command, frame, ui.ctx());
@@ -672,7 +669,10 @@ impl eframe::App for App {
                     .icon(ui.ctx(), &self.models, &self.textures)
                     .map(|icon| icon.id());
                 if let Some(icon) = icon {
-                    ui.add(egui::Image::new((icon, egui::Vec2::splat(HOTBAR_ICON_SIZE))));
+                    ui.add(egui::Image::new((
+                        icon,
+                        egui::Vec2::splat(HOTBAR_ICON_SIZE),
+                    )));
                 }
                 let block_text = self.current_block.label();
                 let tool_text = match self.viewport.select_shape() {
@@ -683,7 +683,10 @@ impl eframe::App for App {
                 };
                 // The size of the shape an area tool is setting out, stated
                 // after the tool.
-                let size_text = self.viewport.shape_size().map(|size| format!("Size: {size}"));
+                let size_text = self
+                    .viewport
+                    .shape_size()
+                    .map(|size| format!("Size: {size}"));
                 let show_size = |ui: &mut egui::Ui| {
                     ui.separator();
                     ui.label(&tool_text);

@@ -170,12 +170,13 @@ pub fn show(
             }
             ui.separator();
             // The settings change when the app runs the command, not here.
-            let mut toggle = |ui: &mut egui::Ui, mut checked: bool, label: &str, picked: Command| {
-                if ui.checkbox(&mut checked, label).clicked() {
-                    ui.close();
-                    command = Some(picked);
-                }
-            };
+            let mut toggle =
+                |ui: &mut egui::Ui, mut checked: bool, label: &str, picked: Command| {
+                    if ui.checkbox(&mut checked, label).clicked() {
+                        ui.close();
+                        command = Some(picked);
+                    }
+                };
             toggle(ui, settings.show_grid, "Show Grid", Command::ToggleGrid);
             toggle(ui, settings.show_axes, "Show Axes", Command::ToggleAxes);
             toggle(

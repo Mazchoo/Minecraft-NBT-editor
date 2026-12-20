@@ -113,12 +113,7 @@ impl Tool {
     pub fn targets_blocks_only(self) -> bool {
         matches!(
             self,
-            Tool::Rotate
-                | Tool::Variant
-                | Tool::Push
-                | Tool::Flip
-                | Tool::Duplicate
-                | Tool::Select
+            Tool::Rotate | Tool::Variant | Tool::Push | Tool::Flip | Tool::Duplicate | Tool::Select
         )
     }
 }

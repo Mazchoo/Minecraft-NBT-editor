@@ -71,7 +71,8 @@ impl Transaction for FlipBlocks {
     /// cells holds a block or every cell of the image is occupied.
     fn apply(&mut self, world: &mut World) -> bool {
         self.placed = self.image(world);
-        self.placed.retain(|(cell, state)| world.place(*cell, state));
+        self.placed
+            .retain(|(cell, state)| world.place(*cell, state));
         !self.placed.is_empty()
     }
 

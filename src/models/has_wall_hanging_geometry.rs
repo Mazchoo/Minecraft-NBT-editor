@@ -80,9 +80,7 @@ fn clipped(polygon: &[Vec3], axis: usize, bound: f32, above: bool) -> Vec<Vec3> 
 /// door, which lies against the floor and the ceiling too.
 fn attached_face(quads: &[[Vec3; 4]]) -> Option<Face> {
     let areas = Face::ALL.map(|face| (face, area_against(face, quads)));
-    let (face, most) = areas
-        .into_iter()
-        .max_by(|(_, a), (_, b)| a.total_cmp(b))?;
+    let (face, most) = areas.into_iter().max_by(|(_, a), (_, b)| a.total_cmp(b))?;
     let next = areas
         .into_iter()
         .filter(|(other, _)| *other != face)
@@ -116,9 +114,7 @@ mod tests {
         let (min, max) = (Vec3::from_array(min) / 16.0, Vec3::from_array(max) / 16.0);
         FACE_CORNERS
             .iter()
-            .map(|(_, corners)| {
-                corners.map(|c| min + (max - min) * Vec3::new(c[0], c[1], c[2]))
-            })
+            .map(|(_, corners)| corners.map(|c| min + (max - min) * Vec3::new(c[0], c[1], c[2])))
             .collect()
     }
 
@@ -129,12 +125,27 @@ mod tests {
     #[test]
     fn a_block_lying_against_one_side_hangs_on_it() {
         // A wall sign's board, facing south and then east, west and north.
-        assert_eq!(side([0.0, 4.33, 0.33], [16.0, 12.33, 1.67]), Some(Face::North));
-        assert_eq!(side([0.33, 4.33, 0.0], [1.67, 12.33, 16.0]), Some(Face::West));
-        assert_eq!(side([14.33, 4.33, 0.0], [15.67, 12.33, 16.0]), Some(Face::East));
-        assert_eq!(side([0.0, 4.33, 14.33], [16.0, 12.33, 15.67]), Some(Face::South));
+        assert_eq!(
+            side([0.0, 4.33, 0.33], [16.0, 12.33, 1.67]),
+            Some(Face::North)
+        );
+        assert_eq!(
+            side([0.33, 4.33, 0.0], [1.67, 12.33, 16.0]),
+            Some(Face::West)
+        );
+        assert_eq!(
+            side([14.33, 4.33, 0.0], [15.67, 12.33, 16.0]),
+            Some(Face::East)
+        );
+        assert_eq!(
+            side([0.0, 4.33, 14.33], [16.0, 12.33, 15.67]),
+            Some(Face::South)
+        );
         // A ladder: a sheet just off the south side, down to the floor.
-        assert_eq!(side([0.0, 0.0, 15.2], [16.0, 16.0, 15.2]), Some(Face::South));
+        assert_eq!(
+            side([0.0, 0.0, 15.2], [16.0, 16.0, 15.2]),
+            Some(Face::South)
+        );
         // A wall head, and a wall banner's bar with its flag hanging into
         // the cell below.
         assert_eq!(side([4.0, 4.0, 0.0], [12.0, 12.0, 8.0]), Some(Face::North));
@@ -147,18 +158,27 @@ mod tests {
     #[test]
     fn a_block_fixed_to_the_floor_or_the_ceiling_does_not_hang_on_a_side() {
         // A floor torch and a floor head.
-        assert_eq!(attached_face(&cuboid([7.0, 0.0, 7.0], [9.0, 10.0, 9.0])), Some(Face::Down));
+        assert_eq!(
+            attached_face(&cuboid([7.0, 0.0, 7.0], [9.0, 10.0, 9.0])),
+            Some(Face::Down)
+        );
         assert_eq!(side([7.0, 0.0, 7.0], [9.0, 10.0, 9.0]), None);
         assert_eq!(side([4.0, 0.0, 4.0], [12.0, 8.0, 12.0]), None);
         // A lantern under a ceiling.
-        assert_eq!(attached_face(&cuboid([5.0, 1.0, 5.0], [11.0, 16.0, 11.0])), Some(Face::Up));
+        assert_eq!(
+            attached_face(&cuboid([5.0, 1.0, 5.0], [11.0, 16.0, 11.0])),
+            Some(Face::Up)
+        );
         assert_eq!(side([5.0, 1.0, 5.0], [11.0, 16.0, 11.0]), None);
     }
 
     #[test]
     fn a_block_lying_against_several_faces_is_fixed_to_none() {
         // A door: all of the west side, but a strip of four others too.
-        assert_eq!(attached_face(&cuboid([0.0, 0.0, 0.0], [3.0, 16.0, 16.0])), None);
+        assert_eq!(
+            attached_face(&cuboid([0.0, 0.0, 0.0], [3.0, 16.0, 16.0])),
+            None
+        );
         // A full cube, a bottom slab and a top slab.
         assert_eq!(attached_face(&cuboid([0.0; 3], [16.0; 3])), None);
         assert_eq!(attached_face(&cuboid([0.0; 3], [16.0, 8.0, 16.0])), None);

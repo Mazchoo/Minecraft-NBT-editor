@@ -30,6 +30,7 @@ use std::path::Path;
 use flate2::{Compression, GzBuilder};
 use glam::IVec3;
 
+use crate::block_models::ModelLibrary;
 use crate::constants::{
     BLOCK_ENTITY_TAG, BLOCK_POS_TAG, BLOCK_STATE_TAG, ENTITY_BLOCK_POS_TAG, ENTITY_POS_TAG,
     EXPORT_DATA_VERSION, PALETTE_NAME_TAG, PALETTE_PROPERTIES_TAG, STRUCTURE_BLOCKS_TAG,
@@ -43,7 +44,6 @@ use crate::import::nbt::{
     StructureError, block_entries, block_state, editor_offset, has_several_palettes, is_air,
     palette_entries, read_block,
 };
-use crate::block_models::ModelLibrary;
 use crate::models::{Block, BlockType};
 use crate::nbt::{Compound, Document, List, Tag};
 use crate::rendering::{drawn_faces, drawn_shape};
@@ -470,7 +470,11 @@ mod tests {
     /// A stair stood on its side, which no blockstate of a stair says.
     fn stair_on_its_side() -> BlockState {
         let mut stair = state("mossy_stone_brick_stairs");
-        for (name, value) in [("facing", "west"), ("half", "bottom"), ("shape", "straight")] {
+        for (name, value) in [
+            ("facing", "west"),
+            ("half", "bottom"),
+            ("shape", "straight"),
+        ] {
             stair.properties.insert(name.into(), value.into());
         }
         stair.with_turn(crate::models::StateRotation::quarter_turn(
@@ -565,7 +569,14 @@ mod tests {
         // The editor still gets its own state back.
         let again = from_bytes(&gzipped(&written).unwrap()).unwrap();
         assert_eq!(again.world.get(IVec3::X), world.get(IVec3::X));
-        assert!(again.world.get(IVec3::X).unwrap().properties.contains_key("editor_turn"));
+        assert!(
+            again
+                .world
+                .get(IVec3::X)
+                .unwrap()
+                .properties
+                .contains_key("editor_turn")
+        );
     }
 
     #[test]

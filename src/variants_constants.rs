@@ -112,6 +112,34 @@ pub const STAIR_SHAPES: [&str; 5] = [
     STAIR_INNER_RIGHT,
 ];
 
+/// Values of [`SHAPE_PROPERTY`] for a flat, straight rail.
+pub const RAIL_NORTH_SOUTH: &str = "north_south";
+pub const RAIL_EAST_WEST: &str = "east_west";
+
+/// Shape a rail takes when nothing else picks one: in the middle of a floor
+/// or on a ceiling.
+pub const RAIL_DEFAULT_SHAPE: &str = RAIL_NORTH_SOUTH;
+
+/// Start of the [`SHAPE_PROPERTY`] value of a rail sloping up towards a
+/// side, followed by the side's name.
+pub const RAIL_ASCENDING_PREFIX: &str = "ascending_";
+
+/// Values of [`SHAPE_PROPERTY`] a rail takes. A curve is named by the two
+/// sides it joins, north or south first. No other block takes them; powered,
+/// detector and activator rails have no curves.
+pub const RAIL_SHAPES: [&str; 10] = [
+    RAIL_NORTH_SOUTH,
+    RAIL_EAST_WEST,
+    "ascending_east",
+    "ascending_west",
+    "ascending_north",
+    "ascending_south",
+    "south_east",
+    "south_west",
+    "north_west",
+    "north_east",
+];
+
 /// Parts along each side of a cell that the Extend tool tells apart when it
 /// places a stair: 27 in all, the 20 on a corner or an edge each a placement.
 /// A fence or wall is joined by the same parts, the 6 in the middle of a face

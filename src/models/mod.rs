@@ -9,6 +9,7 @@ pub mod element;
 pub mod end_portal;
 pub mod entity_model;
 pub mod has_fence_structure;
+pub mod has_rail_structure;
 pub mod has_stairs_structure;
 pub mod has_wall_hanging_geometry;
 pub mod has_wall_structure;

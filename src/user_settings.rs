@@ -59,14 +59,20 @@ impl UserSettings {
             Ok(text) => text,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Self::default(),
             Err(err) => {
-                log::error!("failed to read {}: {err}; using default settings", path.display());
+                log::error!(
+                    "failed to read {}: {err}; using default settings",
+                    path.display()
+                );
                 return Self::default();
             }
         };
         match serde_json::from_str::<Self>(&text) {
             Ok(settings) => settings.sanitized(),
             Err(err) => {
-                log::error!("failed to parse {}: {err}; using default settings", path.display());
+                log::error!(
+                    "failed to parse {}: {err}; using default settings",
+                    path.display()
+                );
                 Self::default()
             }
         }

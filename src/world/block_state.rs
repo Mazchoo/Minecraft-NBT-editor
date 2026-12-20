@@ -3,13 +3,15 @@ use std::collections::BTreeMap;
 use glam::IVec3;
 
 use crate::models::has_fence_structure::has_fence_structure;
+use crate::models::has_rail_structure::has_rail_structure;
 use crate::models::has_stairs_structure::has_stairs_structure;
 use crate::models::has_wall_structure::has_wall_structure;
 use crate::models::{Face, StateRotation};
 use crate::resource_id::resource_id;
 use crate::variants_constants::{
     AXIS_PROPERTY, FACING_PROPERTY, FALSE_VALUE, FLIPPED_VALUES, HALF_BOTTOM, HALF_PROPERTY,
-    HALF_TOP, IMPLICIT_FACINGS, ROTATION_PROPERTY, ROTATION_STEPS, SHAPE_PROPERTY, SIDE_PROPERTIES,
+    HALF_TOP, IMPLICIT_FACINGS, RAIL_ASCENDING_PREFIX, RAIL_DEFAULT_SHAPE, RAIL_EAST_WEST,
+    RAIL_NORTH_SOUTH, ROTATION_PROPERTY, ROTATION_STEPS, SHAPE_PROPERTY, SIDE_PROPERTIES,
     STAIR_INNER_LEFT, STAIR_INNER_RIGHT, STAIR_OUTER_LEFT, STAIR_OUTER_RIGHT, STAIR_STRAIGHT,
     TRUE_VALUE, TURN_PROPERTY, UP_PROPERTY, WALL_JOINED_HEIGHT, WALL_NONE,
 };
@@ -226,6 +228,33 @@ impl BlockState {
         Some(out)
     }
 
+    /// This rail shaped to rest on `face`, the face of the neighbouring block
+    /// its cell sits against, clicked in `part` of its cell: -1, 0 or 1 per
+    /// axis, 0 being the middle. On top of a block a corner gives the curve
+    /// whose inner corner is there, the middle of an edge the flat rail
+    /// running towards that edge, and the middle of the face
+    /// [`RAIL_DEFAULT_SHAPE`]. Against a side of a block it slopes up that
+    /// side, and under a block it is [`RAIL_DEFAULT_SHAPE`]. It is never
+    /// turned. `None` for a state that is not a rail.
+    pub fn rail_on(&self, face: Face, part: IVec3) -> Option<Self> {
+        if !has_rail_structure(&self.properties) {
+            return None;
+        }
+        let shape = match face {
+            Face::Up => match sides_of(part) {
+                [Some(_), None] => RAIL_NORTH_SOUTH.to_owned(),
+                [None, Some(_)] => RAIL_EAST_WEST.to_owned(),
+                [Some(first), Some(second)] => format!("{}_{}", first.name(), second.name()),
+                [None, None] => RAIL_DEFAULT_SHAPE.to_owned(),
+            },
+            Face::Down => RAIL_DEFAULT_SHAPE.to_owned(),
+            side => format!("{RAIL_ASCENDING_PREFIX}{}", side.opposite().name()),
+        };
+        let mut out = self.with_turn(StateRotation::IDENTITY);
+        out.properties.insert(SHAPE_PROPERTY.to_owned(), shape);
+        Some(out)
+    }
+
     /// This state mirrored across the plane through the block's centre
     /// parallel to `across`, so that face and its opposite swap. `None` when
     /// its properties cannot express the flip or it changes nothing.
@@ -427,6 +456,76 @@ mod tests {
             ("south", side('s')),
             ("west", side('w')),
         ])
+    }
+
+    fn rail(shape: &str) -> BlockState {
+        state(&[("shape", shape), ("waterlogged", "false")])
+    }
+
+    #[test]
+    fn a_rail_on_a_floor_is_shaped_by_the_clicked_part() {
+        let selected = rail("ascending_east");
+        for (x, z, shape) in [
+            (0, 0, "north_south"),
+            (0, -1, "north_south"),
+            (0, 1, "north_south"),
+            (1, 0, "east_west"),
+            (-1, 0, "east_west"),
+            (1, -1, "north_east"),
+            (-1, -1, "north_west"),
+            (1, 1, "south_east"),
+            (-1, 1, "south_west"),
+        ] {
+            assert_eq!(
+                selected.rail_on(Face::Up, IVec3::new(x, -1, z)),
+                Some(rail(shape)),
+                "{x} {z}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rail_climbs_a_wall_and_lies_plain_under_a_ceiling() {
+        // Clicked on a block's east face, the rail is east of it and climbs
+        // towards it, westwards.
+        for (face, shape) in [
+            (Face::East, "ascending_west"),
+            (Face::West, "ascending_east"),
+            (Face::North, "ascending_south"),
+            (Face::South, "ascending_north"),
+        ] {
+            for part in [IVec3::ZERO, IVec3::ONE, -IVec3::ONE] {
+                assert_eq!(
+                    rail("north_east").rail_on(face, part),
+                    Some(rail(shape)),
+                    "{face:?}"
+                );
+            }
+        }
+        assert_eq!(
+            rail("north_east").rail_on(Face::Down, IVec3::new(1, 1, 1)),
+            Some(rail("north_south"))
+        );
+    }
+
+    #[test]
+    fn a_rail_keeps_its_other_properties_and_loses_any_turn() {
+        let powered = state(&[("powered", "true"), ("shape", "east_west")]);
+        let turned = powered.with_turn(StateRotation::quarter_turn(Face::East));
+        assert_eq!(
+            turned.rail_on(Face::South, IVec3::ZERO),
+            Some(state(&[("powered", "true"), ("shape", "ascending_north")]))
+        );
+    }
+
+    #[test]
+    fn only_rails_are_shaped_as_rails() {
+        assert_eq!(
+            stair("east", "bottom", "straight").rail_on(Face::Up, IVec3::NEG_Y),
+            None
+        );
+        assert_eq!(state(&[]).rail_on(Face::Up, IVec3::NEG_Y), None);
+        assert_eq!(fence("ns").rail_on(Face::Up, IVec3::NEG_Y), None);
     }
 
     #[test]

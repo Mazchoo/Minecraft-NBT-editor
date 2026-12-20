@@ -27,7 +27,9 @@ use crate::transactions::{
 };
 use crate::ui::left_panel::Tool;
 use crate::user_settings::UserSettings;
-use crate::variants_constants::{AXIS_PROPERTY, FACING_PROPERTY, ROTATION_PROPERTY};
+use crate::variants_constants::{
+    AXIS_PROPERTY, FACING_PROPERTY, RAIL_DEFAULT_SHAPE, ROTATION_PROPERTY, SHAPE_PROPERTY,
+};
 use crate::world::{BlockState, World};
 
 use raycast::FaceHit;
@@ -1057,8 +1059,12 @@ fn rotated(state: &BlockState, about: Face, models: &ModelLibrary) -> Option<Blo
 ///
 /// A block that is drawn hanging on a side of its cell ([`hanging_side`])
 /// is the exception: against a side face it is hung on that wall instead
-/// ([`hung_on`]).
+/// ([`hung_on`]). A rail is another: it is only shaped, never turned
+/// ([`rail_resting_on`]).
 fn resting_on(state: &BlockState, face: Face, part: IVec3, models: &ModelLibrary) -> BlockState {
+    if let Some(rail) = rail_resting_on(state, face, part, models) {
+        return rail;
+    }
     if let Some(hung) = hung_on(state, face, models) {
         return hung;
     }
@@ -1081,6 +1087,31 @@ fn resting_on(state: &BlockState, face: Face, part: IVec3, models: &ModelLibrary
         }
     }
     placed
+}
+
+/// `state` as the Extend tool lays it on `face` when it is a rail
+/// ([`BlockState::rail_on`]), clicked in `part` of its cell as the world
+/// sees it. A shape the block has no variant for (powered, detector and
+/// activator rails have no curves) gives [`RAIL_DEFAULT_SHAPE`] instead.
+/// `None` for a state that is not a rail.
+fn rail_resting_on(
+    state: &BlockState,
+    face: Face,
+    part: IVec3,
+    models: &ModelLibrary,
+) -> Option<BlockState> {
+    let mut rail = state.rail_on(face, part)?;
+    let states = models.states(&rail.name);
+    let shape = rail.properties.get(SHAPE_PROPERTY);
+    if !states.is_empty()
+        && !states
+            .iter()
+            .any(|variant| variant.get(SHAPE_PROPERTY) == shape)
+    {
+        rail.properties
+            .insert(SHAPE_PROPERTY.to_owned(), RAIL_DEFAULT_SHAPE.to_owned());
+    }
+    Some(rail)
 }
 
 /// The side of its cell that `block` is drawn hanging on
@@ -1461,6 +1492,71 @@ mod tests {
             .collect();
         assert_eq!(arms.len(), 1);
         assert_eq!(arms[0].rotate(placed.turn()), Face::Up);
+    }
+
+    #[test]
+    fn extend_lays_a_rail_by_its_shape_and_never_turns_it() {
+        // A powered rail as in vanilla: straights and slopes, no curves.
+        let dir = std::env::temp_dir().join(format!(
+            "minecraft-nbt-editor-viewport-rail-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(crate::constants::MODELS_MANIFEST_FILE), "{}").unwrap();
+        let variants: Vec<String> = ["true", "false"]
+            .iter()
+            .flat_map(|powered| {
+                [
+                    "north_south",
+                    "east_west",
+                    "ascending_east",
+                    "ascending_west",
+                    "ascending_north",
+                    "ascending_south",
+                ]
+                .map(|shape| {
+                    format!(
+                        r#"{{"properties": {{"powered": "{powered}", "shape": "{shape}"}}, "apply": {{"model": "minecraft:block/powered_rail"}}}}"#
+                    )
+                })
+            })
+            .collect();
+        std::fs::write(
+            dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
+            format!(
+                r#"{{"minecraft:powered_rail": {{"variants": [{}]}}}}"#,
+                variants.join(",")
+            ),
+        )
+        .unwrap();
+        let models = ModelLibrary::from_cache_dir(&dir);
+        let rail = |shape: &str| state("powered_rail", &[("powered", "false"), ("shape", shape)]);
+        let selected = rail("east_west");
+
+        // A corner would be a curve, which this rail has none of.
+        assert_eq!(
+            resting_on(&selected, Face::Up, IVec3::new(1, -1, 1), &models),
+            rail("north_south")
+        );
+        assert_eq!(
+            resting_on(&selected, Face::Up, IVec3::new(1, -1, 0), &models),
+            rail("east_west")
+        );
+        // Against a side: climbs it, with no free turn.
+        for face in [Face::North, Face::East, Face::South, Face::West] {
+            let placed = resting_on(&selected, face, -face.offset(), &models);
+            assert!(placed.turn().is_identity(), "{face:?}");
+            assert_eq!(
+                placed,
+                rail(&format!("ascending_{}", face.opposite().name())),
+                "{face:?}"
+            );
+        }
+        assert_eq!(
+            resting_on(&selected, Face::Down, IVec3::Y, &models),
+            rail("north_south")
+        );
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

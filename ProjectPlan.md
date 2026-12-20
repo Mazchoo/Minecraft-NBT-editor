@@ -435,6 +435,18 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
     | Middle of a horizontal edge (8) | Post with one arm towards that edge |
     | Middle of a vertical edge (4) | Post with the two arms that go around that edge |
     | Middle of the face | Lone post |
+*   **Click** with Extend and a rail selected (a `shape` that is one of the rail shapes) shapes
+    the rail by the hit face and the clicked part. The rail is never turned; other properties
+    (`powered`) are kept. A shape the block has no variant for (powered, detector and activator
+    rails have no curves) gives `north_south`:
+
+    | Hit face | Part | Rail placed |
+    | --- | --- | --- |
+    | Top of a block | Corner (4) | The curve with that corner as its inner corner (`north_east`, ...) |
+    | Top of a block | Middle of an edge (4) | Flat, running towards that edge: `north_south` or `east_west` |
+    | Top of a block | Middle | `north_south` |
+    | Side of a block | Any | Climbing that side: `ascending_west` against a block's east face |
+    | Underside of a block | Any | `north_south` |
 *   **Click** with Rotate turns the highlighted block about the axis through the hit face (6.6).
 *   **Click** with Variant changes the highlighted block to its next variant (6.8). **Right
     click** changes it to its previous variant instead of deleting it.
@@ -544,7 +556,7 @@ not moved.
     property varies slowest with `true` first, so it starts attached to the block below: a chorus
     plant starts as its core with an arm to the ground.
 *   Every variant of every block can be reached with the Variant tool. For convenience, a block
-    whose properties fit a known pattern (a stair, a fence, a wall) is also shaped by the part of
+    whose properties fit a known pattern (a stair, a fence, a wall, a rail) is also shaped by the part of
     the cell that was clicked when it is placed (6.1), and lists its variants in an order that
     makes them easier to find. A pattern is recognised by the block's properties, not its name.
 *   A stair lists the shapes of each `facing` and `half` as `straight`, `outer_left`,
