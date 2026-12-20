@@ -745,6 +745,8 @@ impl Viewport {
                 gamma: settings.gamma,
                 mesh_updates: self.scene_mesh.updates(),
                 grid_bounds: world.grid_bounds(),
+                show_grid: settings.show_grid,
+                show_axes: settings.show_axes,
                 // A rectangle or oval being set out replaces the face under
                 // the cursor; until the cursor is on its plane it is one
                 // cell. A cuboid or ellipsoid with its base set shows as the

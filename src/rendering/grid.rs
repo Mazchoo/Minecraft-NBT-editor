@@ -152,6 +152,11 @@ impl GridRenderer {
 pub struct GridCallback {
     pub view_proj: Mat4,
     pub bounds: GridBounds,
+    /// Whether the grid lines are drawn.
+    pub show_grid: bool,
+    /// Whether the world axes are drawn. With both hidden the camera matrix
+    /// is still uploaded, as the frames are drawn with it.
+    pub show_axes: bool,
 }
 
 impl egui_wgpu::CallbackTrait for GridCallback {
@@ -166,9 +171,10 @@ impl egui_wgpu::CallbackTrait for GridCallback {
         let renderer: &mut GridRenderer = callback_resources
             .get_mut()
             .expect("GridRenderer not initialized");
-        // The lines are rebuilt only when the area or spacing changes.
+        // The lines are rebuilt only when the area or spacing changes, and
+        // not while they are hidden.
         let wanted = (self.bounds, CONFIG.major_line_block_spacing());
-        if renderer.built_for != wanted {
+        if (self.show_grid || self.show_axes) && renderer.built_for != wanted {
             (renderer.vertex_buffer, renderer.vertex_count) =
                 build_vertex_buffer(device, wanted.0, wanted.1);
             renderer.built_for = wanted;
@@ -190,9 +196,13 @@ impl egui_wgpu::CallbackTrait for GridCallback {
         let renderer: &GridRenderer = callback_resources
             .get()
             .expect("GridRenderer not initialized");
+        let Some(range) = grid::draw_range(renderer.vertex_count, self.show_grid, self.show_axes)
+        else {
+            return;
+        };
         render_pass.set_pipeline(&renderer.pipeline);
         render_pass.set_bind_group(0, &renderer.bind_group, &[]);
         render_pass.set_vertex_buffer(0, renderer.vertex_buffer.slice(..));
-        render_pass.draw(0..renderer.vertex_count, 0..1);
+        render_pass.draw(range, 0..1);
     }
 }

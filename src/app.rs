@@ -357,6 +357,8 @@ impl App {
         match command {
             ribbon::Command::ResetView => self.viewport.reset_view(),
             ribbon::Command::AdjustGamma => self.viewport.begin_adjust_gamma(&self.settings),
+            ribbon::Command::ToggleGrid => self.toggle_grid(),
+            ribbon::Command::ToggleAxes => self.toggle_axes(),
             // There are no blocks to lose, so nothing to confirm.
             ribbon::Command::ClearDesign if design_empty => self.clear_design(),
             _ if self.dialog.is_some() => {}
@@ -393,8 +395,24 @@ impl App {
             Some(ribbon::Action::ClearDesign) => self.clear_design(),
             Some(ribbon::Action::ResetView) => self.viewport.reset_view(),
             Some(ribbon::Action::AdjustGamma) => self.viewport.begin_adjust_gamma(&self.settings),
+            Some(ribbon::Action::ToggleGrid) => self.toggle_grid(),
+            Some(ribbon::Action::ToggleAxes) => self.toggle_axes(),
             None => {}
         }
+    }
+
+    /// Shows or hides the reference grid lines, and saves the choice for
+    /// later sessions.
+    fn toggle_grid(&mut self) {
+        self.settings.show_grid = !self.settings.show_grid;
+        self.settings.save();
+    }
+
+    /// Shows or hides the world axes, and saves the choice for later
+    /// sessions.
+    fn toggle_axes(&mut self) {
+        self.settings.show_axes = !self.settings.show_axes;
+        self.settings.save();
     }
 
     /// Empties the world. The imported file and the undo history belong to
@@ -594,7 +612,12 @@ impl eframe::App for App {
         let polled = Instant::now();
 
         egui::Panel::top("ribbon").resizable(false).show(ui, |ui| {
-            let Some(command) = ribbon::show(ui, busy, self.models.needs_reimport()) else {
+            let Some(command) = ribbon::show(
+                ui,
+                busy,
+                self.models.needs_reimport(),
+                &self.settings,
+            ) else {
                 return;
             };
             self.run_command(command, frame, ui.ctx());

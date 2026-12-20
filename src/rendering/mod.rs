@@ -32,6 +32,10 @@ pub struct Scene {
     pub mesh_updates: MeshUpdates,
     /// Ground area the reference grid covers.
     pub grid_bounds: GridBounds,
+    /// Whether the reference grid lines are drawn.
+    pub show_grid: bool,
+    /// Whether the world axes are drawn.
+    pub show_axes: bool,
     /// Block face to overlay as the placement target.
     pub highlight: Option<Highlight>,
     /// Cells to draw a wire frame around.
@@ -58,6 +62,8 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, scene: Scene) {
         gamma,
         mesh_updates,
         grid_bounds,
+        show_grid,
+        show_axes,
         highlight,
         frames,
     } = scene;
@@ -69,11 +75,15 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, scene: Scene) {
             updates: mesh_updates,
         },
     ));
+    // Queued even with the grid and axes hidden: the frames are drawn with
+    // the camera matrix it uploads.
     painter.add(Callback::new_paint_callback(
         rect,
         grid::GridCallback {
             view_proj,
             bounds: grid_bounds,
+            show_grid,
+            show_axes,
         },
     ));
     painter.add(Callback::new_paint_callback(

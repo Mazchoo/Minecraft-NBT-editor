@@ -15,12 +15,19 @@ use crate::config::Config;
 pub struct UserSettings {
     /// Gamma the blocks are drawn with; 1 leaves their colours as they are.
     pub gamma: f32,
+    /// Whether the reference grid lines are drawn, as View > Show Grid
+    /// toggles.
+    pub show_grid: bool,
+    /// Whether the world axes are drawn, as View > Show Axes toggles.
+    pub show_axes: bool,
 }
 
 impl Default for UserSettings {
     fn default() -> Self {
         Self {
             gamma: Config::DEFAULT_GAMMA,
+            show_grid: true,
+            show_axes: true,
         }
     }
 }
@@ -87,7 +94,11 @@ mod tests {
     #[test]
     fn saved_settings_load_again() {
         let path = temp_file("round_trip");
-        let settings = UserSettings { gamma: 1.75 };
+        let settings = UserSettings {
+            gamma: 1.75,
+            show_grid: false,
+            show_axes: true,
+        };
         settings.save_to(&path);
         let loaded = UserSettings::load_from(&path);
         let _ = std::fs::remove_file(&path);

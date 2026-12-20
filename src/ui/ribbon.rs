@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use crate::constants::{EXPORT_FILE_NAME, GLB_EXPORT_FILE_NAME, OBJ_EXPORT_FILE_NAME};
+use crate::user_settings::UserSettings;
 
 /// What a menu command does once the user has answered its dialog, with the
 /// file they picked where it needs one.
@@ -11,6 +12,10 @@ pub enum Action {
     ResetView,
     /// Open the modal that changes the gamma the blocks are drawn with.
     AdjustGamma,
+    /// Show or hide the reference grid lines.
+    ToggleGrid,
+    /// Show or hide the world axes.
+    ToggleAxes,
     SetJar(PathBuf),
     ImportNbt(PathBuf),
     ExportNbt(PathBuf),
@@ -26,6 +31,8 @@ pub enum Action {
 pub enum Command {
     ResetView,
     AdjustGamma,
+    ToggleGrid,
+    ToggleAxes,
     SetJar,
     ImportNbt,
     ExportNbt,
@@ -52,6 +59,8 @@ impl Command {
         match self {
             Self::ResetView => Box::new(|| Some(Action::ResetView)),
             Self::AdjustGamma => Box::new(|| Some(Action::AdjustGamma)),
+            Self::ToggleGrid => Box::new(|| Some(Action::ToggleGrid)),
+            Self::ToggleAxes => Box::new(|| Some(Action::ToggleAxes)),
             Self::ImportNbt => {
                 let dialog = file("Import NBT", "Structure NBT", "nbt");
                 Box::new(move || dialog.pick_file().map(Action::ImportNbt))
@@ -103,8 +112,14 @@ pub struct Busy {
 }
 
 /// Draws the menu bar and returns the entry clicked this frame, if any.
-/// `needs_reimport` shows a notice that the cached jar data is out of date.
-pub fn show(ui: &mut egui::Ui, busy: Busy, needs_reimport: bool) -> Option<Command> {
+/// `needs_reimport` shows a notice that the cached jar data is out of date;
+/// `settings` tick the View menu's toggles.
+pub fn show(
+    ui: &mut egui::Ui,
+    busy: Busy,
+    needs_reimport: bool,
+    settings: &UserSettings,
+) -> Option<Command> {
     let mut command = None;
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| {
@@ -138,6 +153,16 @@ pub fn show(ui: &mut egui::Ui, busy: Busy, needs_reimport: bool) -> Option<Comma
                 ui.close();
                 command = Some(Command::AdjustGamma);
             }
+            ui.separator();
+            // The settings change when the app runs the command, not here.
+            let mut toggle = |ui: &mut egui::Ui, mut checked: bool, label: &str, picked: Command| {
+                if ui.checkbox(&mut checked, label).clicked() {
+                    ui.close();
+                    command = Some(picked);
+                }
+            };
+            toggle(ui, settings.show_grid, "Show Grid", Command::ToggleGrid);
+            toggle(ui, settings.show_axes, "Show Axes", Command::ToggleAxes);
         });
         let busy_label = match (busy.jar, busy.nbt) {
             (true, true) => Some("Importing jar and NBT…"),

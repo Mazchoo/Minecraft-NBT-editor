@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use glam::IVec3;
 
 use crate::config::Config;
@@ -44,7 +46,29 @@ fn align_up(value: i32, spacing: i32) -> i32 {
     }
 }
 
-/// CPU-side geometry for the reference ground grid and world axes.
+/// Vertices of the two grid lines through the origin, at the start of the
+/// buffer. They lie under the X and Z axes, so they are drawn only while the
+/// axes are hidden.
+const ORIGIN_LINE_VERTICES: u32 = 4;
+
+/// Vertices of the three world axes, at the end of the buffer.
+const AXIS_VERTICES: u32 = 6;
+
+/// The vertices of [`build_vertices`]' buffer, of `vertex_count`, to draw
+/// for the grid lines and world axes that are shown; `None` for neither.
+pub fn draw_range(vertex_count: u32, show_grid: bool, show_axes: bool) -> Option<Range<u32>> {
+    let axes_start = vertex_count - AXIS_VERTICES;
+    match (show_grid, show_axes) {
+        (true, true) => Some(ORIGIN_LINE_VERTICES..vertex_count),
+        (true, false) => Some(0..axes_start),
+        (false, true) => Some(axes_start..vertex_count),
+        (false, false) => None,
+    }
+}
+
+/// CPU-side geometry for the reference ground grid and world axes: the grid
+/// lines through the origin, then the other grid lines, then the axes. See
+/// [`draw_range`].
 pub fn build_vertices(bounds: GridBounds, major_line_block_spacing: i32) -> Vec<Vertex> {
     // The grid lies on the `y = 0` plane; y only sets the vertical axis line.
     let (min, max) = round_bounds_to_grid(bounds, major_line_block_spacing);
@@ -62,6 +86,11 @@ pub fn build_vertices(bounds: GridBounds, major_line_block_spacing: i32) -> Vec<
     let max_y = max.y as f32;
     let min_z = min.z as f32;
     let max_z = max.z as f32;
+
+    // The bounds start around the origin and only grow, so these always lie
+    // on the grid. Zero is a multiple of every spacing: they are major lines.
+    line([0.0, 0.0, min_z], [0.0, 0.0, max_z], Config::GRID_MAJOR_COLOR);
+    line([min_x, 0.0, 0.0], [max_x, 0.0, 0.0], Config::GRID_MAJOR_COLOR);
 
     for x in min.x..=max.x {
         if x == 0 {
@@ -108,4 +137,57 @@ pub fn build_vertices(bounds: GridBounds, major_line_block_spacing: i32) -> Vec<
     );
 
     vertices
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn colors(vertices: &[Vertex], range: Range<u32>) -> Vec<[f32; 4]> {
+        vertices[range.start as usize..range.end as usize]
+            .iter()
+            .map(|vertex| vertex.color)
+            .collect()
+    }
+
+    fn is_axis(color: &[f32; 4]) -> bool {
+        [
+            Config::GRID_X_AXIS_COLOR,
+            Config::GRID_Y_AXIS_COLOR,
+            Config::GRID_Z_AXIS_COLOR,
+        ]
+        .contains(color)
+    }
+
+    #[test]
+    fn draw_ranges_hold_the_lines_shown() {
+        let vertices = build_vertices(GridBounds::default(), 8);
+        let count = vertices.len() as u32;
+
+        let axes = colors(&vertices, draw_range(count, false, true).unwrap());
+        assert_eq!(axes.len(), AXIS_VERTICES as usize);
+        assert!(axes.iter().all(is_axis));
+
+        // The grid alone keeps its lines through the origin.
+        let grid = colors(&vertices, draw_range(count, true, false).unwrap());
+        assert!(grid.iter().all(|color| !is_axis(color)));
+        assert_eq!(grid.len(), vertices.len() - AXIS_VERTICES as usize);
+
+        // With the axes, the lines under them are left out.
+        let both = draw_range(count, true, true).unwrap();
+        assert_eq!(both, ORIGIN_LINE_VERTICES..count);
+
+        assert_eq!(draw_range(count, false, false), None);
+    }
+
+    #[test]
+    fn origin_lines_lie_under_the_x_and_z_axes() {
+        let vertices = build_vertices(GridBounds::default(), 8);
+        let axes = &vertices[vertices.len() - AXIS_VERTICES as usize..];
+        let positions = |slice: &[Vertex]| slice.iter().map(|v| v.position).collect::<Vec<_>>();
+        let origin = positions(&vertices[..ORIGIN_LINE_VERTICES as usize]);
+        // X axis is the first axis line, Z the last.
+        assert_eq!(origin[2..], positions(&axes[..2])[..]);
+        assert_eq!(origin[..2], positions(&axes[4..])[..]);
+    }
 }
