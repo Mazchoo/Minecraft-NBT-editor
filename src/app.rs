@@ -21,6 +21,7 @@ use crate::transactions::History;
 use crate::ui::left_panel::{self, Tool};
 use crate::ui::ribbon;
 use crate::ui::right_panel;
+use crate::user_settings::UserSettings;
 use crate::viewport::{self, Viewport};
 use crate::world::World;
 
@@ -46,6 +47,8 @@ pub struct App {
     /// The last block placed, which the placing tools place again.
     current_block: CurrentBlock,
     viewport: Viewport,
+    /// What the user has set that is kept between sessions.
+    settings: UserSettings,
     world: World,
     /// The structure file `world` was imported from, which an export starts
     /// from. `None` for a world that was not imported.
@@ -117,6 +120,7 @@ impl App {
             search_text: String::new(),
             current_block: CurrentBlock::new(),
             viewport: Viewport::new(),
+            settings: UserSettings::load(),
             world: World::new(),
             source: None,
             history: History::new(CONFIG.undo_history_limit()),
@@ -352,6 +356,7 @@ impl App {
         let design_empty = self.world.blocks().next().is_none();
         match command {
             ribbon::Command::ResetView => self.viewport.reset_view(),
+            ribbon::Command::AdjustGamma => self.viewport.begin_adjust_gamma(&self.settings),
             // There are no blocks to lose, so nothing to confirm.
             ribbon::Command::ClearDesign if design_empty => self.clear_design(),
             _ if self.dialog.is_some() => {}
@@ -387,6 +392,7 @@ impl App {
             Some(ribbon::Action::ExportGlb(path)) => self.export_glb(&path),
             Some(ribbon::Action::ClearDesign) => self.clear_design(),
             Some(ribbon::Action::ResetView) => self.viewport.reset_view(),
+            Some(ribbon::Action::AdjustGamma) => self.viewport.begin_adjust_gamma(&self.settings),
             None => {}
         }
     }
@@ -674,6 +680,7 @@ impl eframe::App for App {
                     &mut self.current_block,
                     &self.models,
                     &self.textures,
+                    &mut self.settings,
                 );
             });
 

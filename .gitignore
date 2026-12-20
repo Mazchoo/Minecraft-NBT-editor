@@ -31,4 +31,5 @@ _models.cache.json
 _blockstates.cache.json
 *.cache.bundle
 editor.log
+user_settings.json
 *.cache.bundle.tmp

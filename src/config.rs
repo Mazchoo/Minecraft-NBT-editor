@@ -183,6 +183,14 @@ impl Config {
     /// it was asked for, is reported in the log with where the time went.
     pub const SLOW_FRAME: Duration = Duration::from_millis(50);
 
+    /// Gamma the blocks are drawn with until View > Adjust Gamma changes it
+    /// and it is saved in the user's settings: their colours as they are.
+    pub const DEFAULT_GAMMA: f32 = 1.0;
+
+    /// Lowest and highest gamma View > Adjust Gamma offers.
+    pub const MIN_GAMMA: f32 = 0.2;
+    pub const MAX_GAMMA: f32 = 3.0;
+
     /// Most variants of one block the picker cycles through with Tab.
     pub const MAX_BLOCK_VARIANTS: usize = 1024;
 
@@ -232,6 +240,11 @@ impl Config {
     /// Manifest mapping block names to their blockstate definitions.
     pub fn blockstates_manifest_path() -> PathBuf {
         Path::new(".").join(constants::BLOCKSTATES_MANIFEST_FILE)
+    }
+
+    /// The user's settings kept between sessions.
+    pub fn user_settings_path() -> PathBuf {
+        Path::new(".").join(constants::USER_SETTINGS_FILE)
     }
 
     /// Blocks between brighter major grid lines.

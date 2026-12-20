@@ -26,6 +26,7 @@ use crate::transactions::{
     PlaceSquare, PushBlocks, RemoveBlock, RemoveCuboid, RemoveEllipsoid, RemoveOval, RemoveSquare,
 };
 use crate::ui::left_panel::Tool;
+use crate::user_settings::UserSettings;
 use crate::variants_constants::{AXIS_PROPERTY, FACING_PROPERTY, ROTATION_PROPERTY};
 use crate::world::{BlockState, World};
 
@@ -66,6 +67,9 @@ pub struct Viewport {
     offset_modal: Option<OffsetModal>,
     /// How many times the Offset Selection modal has been opened.
     offset_modal_opens: u32,
+    /// While the Adjust Gamma modal is open, the gamma from before it
+    /// opened, which Cancel goes back to.
+    gamma_modal: Option<f32>,
 }
 
 /// The modal opened with Ctrl+T while the Select tool is active, which moves
@@ -97,6 +101,7 @@ impl Viewport {
             select_shape: None,
             offset_modal: None,
             offset_modal_opens: 0,
+            gamma_modal: None,
         }
     }
 
@@ -166,6 +171,54 @@ impl Viewport {
         }
     }
 
+    /// Opens the modal that changes the gamma the blocks are drawn with. The
+    /// view follows the slider as it moves; Enter or OK keeps the new gamma
+    /// and saves it for later sessions, and Escape, Cancel or a click
+    /// outside goes back to the old one.
+    pub fn begin_adjust_gamma(&mut self, settings: &UserSettings) {
+        if self.gamma_modal.is_none() && self.offset_modal.is_none() {
+            self.gamma_modal = Some(settings.gamma);
+        }
+    }
+
+    /// Draws the Adjust Gamma modal while it is open.
+    fn show_gamma_modal(&mut self, ctx: &egui::Context, settings: &mut UserSettings) {
+        let Some(previous) = self.gamma_modal else {
+            return;
+        };
+        let gamma = &mut settings.gamma;
+        let response = egui::Modal::new(egui::Id::new("adjust_gamma")).show(ctx, |ui| {
+            ui.heading("Adjust Gamma");
+            ui.label("Brightness of the blocks in the view. Exports are not affected.");
+            ui.add(
+                egui::Slider::new(gamma, Config::MIN_GAMMA..=Config::MAX_GAMMA)
+                    .fixed_decimals(2)
+                    .clamping(egui::SliderClamping::Always),
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let ok = ui.button("OK").clicked();
+                let cancel = ui.button("Cancel").clicked();
+                if ui.button("Reset").clicked() {
+                    *gamma = Config::DEFAULT_GAMMA;
+                }
+                (ok, cancel)
+            })
+            .inner
+        });
+        let (ok, cancel) = response.inner;
+        let enter = ctx.input(|input| input.key_pressed(egui::Key::Enter));
+        if cancel || response.should_close() {
+            settings.gamma = previous;
+            self.gamma_modal = None;
+        } else if ok || enter {
+            self.gamma_modal = None;
+            if settings.gamma != previous {
+                settings.save();
+            }
+        }
+    }
+
     /// Has the Select tool set out one shape as the area tool `shape` does,
     /// in the layer of the clicked block as when that tool removes blocks.
     /// The blocks in the finished shape are added to the selection. Escape
@@ -220,6 +273,7 @@ impl Viewport {
         current_block: &mut CurrentBlock,
         models: &ModelLibrary,
         textures: &TextureLibrary,
+        settings: &mut UserSettings,
     ) {
         let (rect, response) =
             ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
@@ -256,6 +310,7 @@ impl Viewport {
         // reach the tool.
         self.selection.prune(world);
         self.show_offset_modal(ui.ctx(), world, history);
+        self.show_gamma_modal(ui.ctx(), settings);
         let (copy, paste) = clipboard_commands(ui);
         if copy {
             let count = self.selection.copy(world);
@@ -654,6 +709,7 @@ impl Viewport {
             rect,
             Scene {
                 view_proj: self.camera.view_proj(aspect),
+                gamma: settings.gamma,
                 mesh_updates: self.scene_mesh.updates(),
                 grid_bounds: world.grid_bounds(),
                 // A rectangle or oval being set out replaces the face under

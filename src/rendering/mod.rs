@@ -26,6 +26,8 @@ pub use scene_mesh::{MeshUpdates, SceneMesh};
 /// What the viewport shows this frame.
 pub struct Scene {
     pub view_proj: Mat4,
+    /// Gamma the blocks are drawn with; 1 leaves their colours as they are.
+    pub gamma: f32,
     /// Block mesh changes to upload before drawing.
     pub mesh_updates: MeshUpdates,
     /// Ground area the reference grid covers.
@@ -53,6 +55,7 @@ pub fn init(cc: &eframe::CreationContext<'_>, textures: &TextureLibrary) {
 pub fn paint(painter: &egui::Painter, rect: egui::Rect, scene: Scene) {
     let Scene {
         view_proj,
+        gamma,
         mesh_updates,
         grid_bounds,
         highlight,
@@ -62,6 +65,7 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, scene: Scene) {
         rect,
         blocks::BlockCallback {
             view_proj,
+            gamma,
             updates: mesh_updates,
         },
     ));

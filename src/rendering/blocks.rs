@@ -39,6 +39,10 @@ pub struct TexturePages {
     pub page_count: u32,
 }
 
+/// Bytes of the shader's uniforms: the view-projection matrix, then a vector
+/// whose first component is the gamma.
+const UNIFORM_BYTES: u64 = (std::mem::size_of::<Mat4>() + std::mem::size_of::<[f32; 4]>()) as u64;
+
 /// Vertex and index buffers of one mesh chunk.
 struct ChunkBuffers {
     vertices: wgpu::Buffer,
@@ -69,7 +73,7 @@ impl BlockRenderer {
 
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("blocks_uniforms"),
-            size: std::mem::size_of::<Mat4>() as u64,
+            size: UNIFORM_BYTES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -79,7 +83,7 @@ impl BlockRenderer {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -232,6 +236,8 @@ impl ChunkBuffers {
 
 pub struct BlockCallback {
     pub view_proj: Mat4,
+    /// Gamma the block colours are drawn with; 1 leaves them as they are.
+    pub gamma: f32,
     /// Mesh changes to upload before drawing.
     pub updates: MeshUpdates,
 }
@@ -248,11 +254,10 @@ impl egui_wgpu::CallbackTrait for BlockCallback {
         let renderer: &mut BlockRenderer = callback_resources
             .get_mut()
             .expect("BlockRenderer not initialized");
-        queue.write_buffer(
-            &renderer.uniform_buffer,
-            0,
-            bytemuck::cast_slice(&self.view_proj.to_cols_array()),
-        );
+        let mut uniforms = [0.0f32; 20];
+        uniforms[..16].copy_from_slice(&self.view_proj.to_cols_array());
+        uniforms[16] = self.gamma;
+        queue.write_buffer(&renderer.uniform_buffer, 0, bytemuck::cast_slice(&uniforms));
         for update in self.updates.take() {
             renderer.apply(device, queue, update);
         }

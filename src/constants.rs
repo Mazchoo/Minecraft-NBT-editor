@@ -27,6 +27,9 @@ pub const TEXTURES_BUNDLE_FILE: &str = "_textures.cache.bundle";
 /// `Config::LOG_TO_FILE` is on.
 pub const LOG_FILE: &str = "editor.log";
 
+/// File name of the user's saved settings at the repository root.
+pub const USER_SETTINGS_FILE: &str = "user_settings.json";
+
 /// File name of the blockstate cache manifest at the repository root.
 pub const BLOCKSTATES_MANIFEST_FILE: &str = "_blockstates.cache.json";
 

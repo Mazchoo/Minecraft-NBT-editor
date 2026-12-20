@@ -17,6 +17,7 @@ mod shapes;
 mod textures;
 mod transactions;
 mod ui;
+mod user_settings;
 mod variants_constants;
 mod viewport;
 mod world;

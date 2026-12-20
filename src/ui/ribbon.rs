@@ -9,6 +9,8 @@ use crate::constants::{EXPORT_FILE_NAME, GLB_EXPORT_FILE_NAME, OBJ_EXPORT_FILE_N
 pub enum Action {
     /// Return the camera to the view it starts with, as the Q key does.
     ResetView,
+    /// Open the modal that changes the gamma the blocks are drawn with.
+    AdjustGamma,
     SetJar(PathBuf),
     ImportNbt(PathBuf),
     ExportNbt(PathBuf),
@@ -23,6 +25,7 @@ pub enum Action {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     ResetView,
+    AdjustGamma,
     SetJar,
     ImportNbt,
     ExportNbt,
@@ -48,6 +51,7 @@ impl Command {
         };
         match self {
             Self::ResetView => Box::new(|| Some(Action::ResetView)),
+            Self::AdjustGamma => Box::new(|| Some(Action::AdjustGamma)),
             Self::ImportNbt => {
                 let dialog = file("Import NBT", "Structure NBT", "nbt");
                 Box::new(move || dialog.pick_file().map(Action::ImportNbt))
@@ -129,6 +133,10 @@ pub fn show(ui: &mut egui::Ui, busy: Busy, needs_reimport: bool) -> Option<Comma
             {
                 ui.close();
                 command = Some(Command::ResetView);
+            }
+            if ui.button("Adjust Gamma…").clicked() {
+                ui.close();
+                command = Some(Command::AdjustGamma);
             }
         });
         let busy_label = match (busy.jar, busy.nbt) {
