@@ -22,7 +22,7 @@ use crate::rendering::{
 };
 use crate::textures::TextureLibrary;
 use crate::transactions::{
-    ChangeVariant, History, MoveBlocks, PasteBlocks, PlaceBlock, PlaceCuboid, PlaceEllipsoid, PlaceOval,
+    ChangeVariant, FlipBlocks, History, MoveBlocks, PasteBlocks, PlaceBlock, PlaceCuboid, PlaceEllipsoid, PlaceOval,
     PlaceSquare, PushBlocks, RemoveBlock, RemoveCuboid, RemoveEllipsoid, RemoveOval, RemoveSquare,
 };
 use crate::ui::left_panel::Tool;
@@ -65,8 +65,11 @@ pub struct Viewport {
     select_shape: Option<Tool>,
     /// The Offset Selection modal, while it is open.
     offset_modal: Option<OffsetModal>,
-    /// How many times the Offset Selection modal has been opened.
+    /// How many times the Offset Selection or Flip Selection modal has been
+    /// opened.
     offset_modal_opens: u32,
+    /// The Flip Selection modal, while it is open.
+    flip_modal: Option<FlipModal>,
     /// While the Adjust Gamma modal is open, the gamma from before it
     /// opened, which Cancel goes back to.
     gamma_modal: Option<f32>,
@@ -86,6 +89,22 @@ struct OffsetModal {
     opened_before: u32,
 }
 
+/// The modal opened with Ctrl+F while the Select tool is active, which places
+/// a mirror image of the selected blocks beside them.
+struct FlipModal {
+    /// The axis the copy is placed along: 0, 1 or 2 for X, Y or Z.
+    axis: usize,
+    /// Whether the copy goes toward the positive end of the axis.
+    positive: bool,
+    /// Cells between the selection and its copy. Never negative.
+    offset: i32,
+    /// Whether the modal has yet to be drawn, when its offset field takes
+    /// keyboard focus.
+    opening: bool,
+    /// As [`OffsetModal::opened_before`].
+    opened_before: u32,
+}
+
 impl Viewport {
     pub fn new() -> Self {
         Self {
@@ -101,6 +120,7 @@ impl Viewport {
             select_shape: None,
             offset_modal: None,
             offset_modal_opens: 0,
+            flip_modal: None,
             gamma_modal: None,
         }
     }
@@ -110,7 +130,7 @@ impl Viewport {
     /// outside closes it and moves nothing. Does nothing while no block is
     /// selected.
     pub fn begin_offset_selection(&mut self) {
-        if !self.selection.is_empty() && self.offset_modal.is_none() {
+        if !self.selection.is_empty() && self.offset_modal.is_none() && self.flip_modal.is_none() {
             self.select_shape = None;
             self.selection.end_paste();
             self.offset_modal = Some(OffsetModal {
@@ -171,12 +191,129 @@ impl Viewport {
         }
     }
 
+    /// Opens the modal that asks for an axis, a direction along it and an
+    /// offset, and on Enter or OK places a mirror image of the selected
+    /// blocks beside them in that direction; Escape, Cancel or a click
+    /// outside closes it and places nothing. Does nothing while no block is
+    /// selected.
+    pub fn begin_flip_selection(&mut self) {
+        if !self.selection.is_empty() && self.offset_modal.is_none() && self.flip_modal.is_none() {
+            self.select_shape = None;
+            self.selection.end_paste();
+            self.flip_modal = Some(FlipModal {
+                axis: 0,
+                positive: true,
+                offset: 0,
+                opening: true,
+                opened_before: self.offset_modal_opens,
+            });
+            self.offset_modal_opens = self.offset_modal_opens.wrapping_add(1);
+        }
+    }
+
+    /// Draws the Flip Selection modal while it is open, and places the
+    /// mirror image once it is confirmed: the selection moves to the blocks
+    /// placed. Returns the cells the mirror image would fill, to be framed
+    /// while the modal is open.
+    fn show_flip_modal(
+        &mut self,
+        ctx: &egui::Context,
+        world: &mut World,
+        history: &mut History,
+    ) -> Option<std::sync::Arc<[IVec3]>> {
+        let modal = self.flip_modal.as_mut()?;
+        let count = self.selection.frames().len();
+        let response = egui::Modal::new(egui::Id::new("flip_selection")).show(ctx, |ui| {
+            ui.heading("Flip Selection");
+            ui.label(format!(
+                "Place a mirror image of {count} selected block{}:",
+                if count == 1 { "" } else { "s" }
+            ));
+            egui::Grid::new("flip_selection_fields").show(ui, |ui| {
+                ui.label("Axis");
+                ui.horizontal(|ui| {
+                    for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
+                        ui.radio_value(&mut modal.axis, axis, label);
+                    }
+                });
+                ui.end_row();
+                ui.label("Direction");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut modal.positive, true, "Positive");
+                    ui.radio_value(&mut modal.positive, false, "Negative");
+                });
+                ui.end_row();
+                ui.label("Offset");
+                ui.push_id(modal.opened_before, |ui| {
+                    // Focused before it is drawn, so the field sees the
+                    // focus arrive and selects its text for typing over.
+                    if modal.opening {
+                        let field = ui.next_auto_id();
+                        ui.memory_mut(|memory| memory.request_focus(field));
+                    }
+                    // The offset is never negative, so a minus sign typed
+                    // or pasted never reaches the field.
+                    ui.input_mut(|input| {
+                        input.events.retain_mut(|event| match event {
+                            egui::Event::Text(text) | egui::Event::Paste(text) => {
+                                text.retain(|character| character != '-');
+                                !text.is_empty()
+                            }
+                            _ => true,
+                        });
+                    });
+                    ui.add(
+                        egui::DragValue::new(&mut modal.offset)
+                            .speed(0.1)
+                            .range(0..=i32::MAX),
+                    );
+                });
+                ui.end_row();
+            });
+            modal.opening = false;
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let ok = ui.button("OK").clicked();
+                let cancel = ui.button("Cancel").clicked();
+                (ok, cancel)
+            })
+            .inner
+        });
+        let (ok, cancel) = response.inner;
+        let enter = ctx.input(|input| input.key_pressed(egui::Key::Enter));
+        let flip = FlipBlocks::new(
+            self.selection.cells(),
+            modal.axis,
+            modal.positive,
+            modal.offset,
+        );
+        let blocks = flip.image(world);
+        if cancel || response.should_close() {
+            self.flip_modal = None;
+        } else if ok || enter {
+            self.flip_modal = None;
+            // As with a paste: occupied cells are left alone, and only the
+            // cells filled are selected.
+            let placed: Vec<IVec3> = blocks
+                .iter()
+                .map(|(cell, _)| *cell)
+                .filter(|cell| !world.is_occupied(*cell))
+                .collect();
+            if history.execute(world, flip) {
+                self.selection.replace(placed);
+            }
+        } else {
+            return Some(blocks.into_iter().map(|(cell, _)| cell).collect());
+        }
+        None
+    }
+
     /// Opens the modal that changes the gamma the blocks are drawn with. The
     /// view follows the slider as it moves; Enter or OK keeps the new gamma
     /// and saves it for later sessions, and Escape, Cancel or a click
     /// outside goes back to the old one.
     pub fn begin_adjust_gamma(&mut self, settings: &UserSettings) {
-        if self.gamma_modal.is_none() && self.offset_modal.is_none() {
+        if self.gamma_modal.is_none() && self.offset_modal.is_none() && self.flip_modal.is_none() {
             self.gamma_modal = Some(settings.gamma);
         }
     }
@@ -310,6 +447,7 @@ impl Viewport {
         // reach the tool.
         self.selection.prune(world);
         self.show_offset_modal(ui.ctx(), world, history);
+        let flip_preview = self.show_flip_modal(ui.ctx(), world, history);
         self.show_gamma_modal(ui.ctx(), settings);
         let (copy, paste) = clipboard_commands(ui);
         if copy {
@@ -373,6 +511,13 @@ impl Viewport {
             offset: IVec3::ZERO,
             color: Config::SELECTION_FRAME_COLOR,
         }];
+        if let Some(cells) = flip_preview {
+            frames.push(Frames {
+                cells,
+                offset: IVec3::ZERO,
+                color: Config::PASTE_FRAME_COLOR,
+            });
+        }
         if let (Some(cells), Some(offset)) = (self.selection.paste_frames(), paste_origin) {
             frames.push(Frames {
                 cells,

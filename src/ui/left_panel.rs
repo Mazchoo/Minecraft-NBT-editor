@@ -32,6 +32,8 @@ pub enum Tool {
     Ellipsoid,
     /// Selects the clicked block; with Ctrl held, adds it to the selection.
     /// Ctrl+T moves the selected blocks by an offset typed into a modal.
+    /// Ctrl+F places a mirror image of them beside them, along the axis and
+    /// at the offset chosen in a modal.
     /// After Ctrl+H, J, K or L it sets out one shape as the Square, Oval,
     /// Cube or Ellipsoid tool does and adds the blocks in it.
     Select,

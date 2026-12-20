@@ -459,7 +459,8 @@ impl App {
     /// While the Select tool is active, Ctrl+H, J, K or L keeps it and has it
     /// set out one shape as that area tool does: the blocks in the shape are
     /// added to the selection. Ctrl+T opens the modal that moves the selected
-    /// blocks by an X, Y and Z offset.
+    /// blocks by an X, Y and Z offset, and Ctrl+F the one that places a
+    /// mirror image of them along an axis.
     fn handle_tool_shortcuts(&mut self, ui: &egui::Ui) {
         if self.active_tool == Tool::Select && ui.input(|input| input.modifiers.command) {
             for (key, shape) in [
@@ -474,6 +475,9 @@ impl App {
             }
             if viewport::key_pressed(ui, egui::Key::T) {
                 self.viewport.begin_offset_selection();
+            }
+            if viewport::key_pressed(ui, egui::Key::F) {
+                self.viewport.begin_flip_selection();
             }
             return;
         }

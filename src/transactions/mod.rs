@@ -5,6 +5,7 @@
 //! ones so they can be undone in reverse order.
 
 mod change_variant;
+mod flip_blocks;
 mod move_blocks;
 mod paste_blocks;
 mod place_block;
@@ -22,6 +23,7 @@ mod remove_square;
 use std::collections::VecDeque;
 
 pub use change_variant::ChangeVariant;
+pub use flip_blocks::FlipBlocks;
 pub use move_blocks::MoveBlocks;
 pub use paste_blocks::PasteBlocks;
 pub use place_block::PlaceBlock;

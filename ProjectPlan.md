@@ -725,8 +725,7 @@ There are also layers to classify blocks and entities and determine individual b
 
 ## Open Issues
 
-- View should allow adjustment of gamma
-- Ctrl + F on a selection provides a menu for flip axis and offset
+- Right clicking in selection mode should remove the selection, not the block
 - Placing a block (stairs shows a bug) should place the most basic block first
 - Right clicking on a variant should go backwards in the cycle
 - Support mods block import
