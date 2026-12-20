@@ -12,7 +12,7 @@ use key_events::{cursor_ndc, handle_input};
 use crate::block_models::ModelLibrary;
 use crate::config::Config;
 use crate::current_block::CurrentBlock;
-use crate::modals::{FlipModal, GammaModal, OffsetModal, Outcome};
+use crate::modals::{FlipModal, GammaModal, MarkGridModal, OffsetModal, Outcome};
 use crate::models::has_wall_hanging_geometry::{has_wall_hanging_geometry, wall_hanging_side};
 use crate::models::{Block, BlockType, Face, StateRotation};
 use crate::rendering::{
@@ -65,13 +65,15 @@ pub struct Viewport {
     select_shape: Option<Tool>,
     /// The Offset Selection modal, while it is open.
     offset_modal: Option<OffsetModal>,
-    /// How many times the Offset Selection or Flip Selection modal has been
-    /// opened.
+    /// How many times the Offset Selection, Flip Selection or Mark Ground
+    /// modal has been opened.
     offset_modal_opens: u32,
     /// The Flip Selection modal, while it is open.
     flip_modal: Option<FlipModal>,
     /// The Adjust Gamma modal, while it is open.
     gamma_modal: Option<GammaModal>,
+    /// The Mark Ground modal, while it is open.
+    mark_grid_modal: Option<MarkGridModal>,
 }
 
 impl Viewport {
@@ -91,7 +93,16 @@ impl Viewport {
             offset_modal_opens: 0,
             flip_modal: None,
             gamma_modal: None,
+            mark_grid_modal: None,
         }
+    }
+
+    /// Whether any of the viewport's modals is open.
+    fn modal_open(&self) -> bool {
+        self.offset_modal.is_some()
+            || self.flip_modal.is_some()
+            || self.gamma_modal.is_some()
+            || self.mark_grid_modal.is_some()
     }
 
     /// Opens the modal that asks for an X, Y and Z offset and moves the
@@ -179,8 +190,28 @@ impl Viewport {
     /// and saves it for later sessions, and Escape, Cancel or a click
     /// outside goes back to the old one.
     pub fn begin_adjust_gamma(&mut self, settings: &UserSettings) {
-        if self.gamma_modal.is_none() && self.offset_modal.is_none() && self.flip_modal.is_none() {
+        if !self.modal_open() {
             self.gamma_modal = Some(GammaModal::new(settings));
+        }
+    }
+
+    /// Opens the modal that asks for the corner cells of the marked ground,
+    /// and shows it. The view follows the fields as they change; Enter or OK
+    /// keeps it shown and saves it for later sessions, and Escape, Cancel or
+    /// a click outside goes back to how it was.
+    pub fn begin_mark_grid(&mut self, settings: &UserSettings) {
+        if !self.modal_open() {
+            self.mark_grid_modal = Some(MarkGridModal::new(settings, self.offset_modal_opens));
+            self.offset_modal_opens = self.offset_modal_opens.wrapping_add(1);
+        }
+    }
+
+    /// Draws the Mark Ground modal while it is open.
+    fn show_mark_grid_modal(&mut self, ctx: &egui::Context, settings: &mut UserSettings) {
+        if let Some(modal) = &mut self.mark_grid_modal
+            && modal.show(ctx, settings) != Outcome::Open
+        {
+            self.mark_grid_modal = None;
         }
     }
 
@@ -293,6 +324,7 @@ impl Viewport {
         self.show_offset_modal(ui.ctx(), world, history);
         let flip_preview = self.show_flip_modal(ui.ctx(), world, history);
         self.show_gamma_modal(ui.ctx(), settings);
+        self.show_mark_grid_modal(ui.ctx(), settings);
         let (copy, cut, paste) = clipboard_commands(ui);
         // A modal that acts on the selection keeps its blocks in place.
         let cut = cut && self.offset_modal.is_none() && self.flip_modal.is_none();
@@ -746,6 +778,7 @@ impl Viewport {
                 mesh_updates: self.scene_mesh.updates(),
                 grid_bounds: world.grid_bounds(),
                 show_grid: settings.show_grid,
+                grid_mark: settings.show_marked_ground.then_some(settings.grid_mark),
                 show_axes: settings.show_axes,
                 // A rectangle or oval being set out replaces the face under
                 // the cursor; until the cursor is on its plane it is one

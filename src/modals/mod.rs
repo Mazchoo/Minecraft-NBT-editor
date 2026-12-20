@@ -4,12 +4,14 @@
 
 mod adjust_gamma;
 mod flip_selection;
+mod mark_grid;
 mod offset_selection;
 
 use eframe::egui;
 
 pub use adjust_gamma::GammaModal;
 pub use flip_selection::FlipModal;
+pub use mark_grid::MarkGridModal;
 pub use offset_selection::OffsetModal;
 
 /// What became of a modal in the frame it was drawn.

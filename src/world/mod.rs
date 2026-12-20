@@ -1,5 +1,6 @@
 mod block_state;
 mod grid_bounds;
+mod grid_mark;
 
 use std::collections::HashMap;
 
@@ -7,6 +8,7 @@ use glam::IVec3;
 
 pub use block_state::BlockState;
 pub use grid_bounds::GridBounds;
+pub use grid_mark::GridMark;
 
 /// Sparse voxel grid of placed blocks, laid out like a structure NBT file: a
 /// `palette` of block states, and `blocks` that each refer to one palette

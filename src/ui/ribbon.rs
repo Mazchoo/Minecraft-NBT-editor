@@ -16,6 +16,10 @@ pub enum Action {
     ToggleGrid,
     /// Show or hide the world axes.
     ToggleAxes,
+    /// Open the modal that sets the marked ground.
+    MarkGround,
+    /// Show or hide the marked ground.
+    ToggleMarkedGround,
     SetJar(PathBuf),
     ImportNbt(PathBuf),
     ExportNbt(PathBuf),
@@ -33,6 +37,8 @@ pub enum Command {
     AdjustGamma,
     ToggleGrid,
     ToggleAxes,
+    MarkGround,
+    ToggleMarkedGround,
     SetJar,
     ImportNbt,
     ExportNbt,
@@ -61,6 +67,8 @@ impl Command {
             Self::AdjustGamma => Box::new(|| Some(Action::AdjustGamma)),
             Self::ToggleGrid => Box::new(|| Some(Action::ToggleGrid)),
             Self::ToggleAxes => Box::new(|| Some(Action::ToggleAxes)),
+            Self::MarkGround => Box::new(|| Some(Action::MarkGround)),
+            Self::ToggleMarkedGround => Box::new(|| Some(Action::ToggleMarkedGround)),
             Self::ImportNbt => {
                 let dialog = file("Import NBT", "Structure NBT", "nbt");
                 Box::new(move || dialog.pick_file().map(Action::ImportNbt))
@@ -153,6 +161,13 @@ pub fn show(
                 ui.close();
                 command = Some(Command::AdjustGamma);
             }
+            if ui
+                .add(egui::Button::new("Mark Ground…").shortcut_text("Ctrl+M"))
+                .clicked()
+            {
+                ui.close();
+                command = Some(Command::MarkGround);
+            }
             ui.separator();
             // The settings change when the app runs the command, not here.
             let mut toggle = |ui: &mut egui::Ui, mut checked: bool, label: &str, picked: Command| {
@@ -163,6 +178,12 @@ pub fn show(
             };
             toggle(ui, settings.show_grid, "Show Grid", Command::ToggleGrid);
             toggle(ui, settings.show_axes, "Show Axes", Command::ToggleAxes);
+            toggle(
+                ui,
+                settings.show_marked_ground,
+                "Show Marked Ground",
+                Command::ToggleMarkedGround,
+            );
         });
         let busy_label = match (busy.jar, busy.nbt) {
             (true, true) => Some("Importing jar and NBT…"),

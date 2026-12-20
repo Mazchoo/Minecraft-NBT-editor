@@ -48,6 +48,23 @@ impl Config {
     /// before any block is placed.
     pub const GRID_DEFAULT_EXTENT: i32 = 8;
 
+    /// RGBA colour of the square around the marked ground (View > Mark
+    /// Ground).
+    pub const GRID_MARK_COLOR: [f32; 4] = [0.72, 0.32, 0.95, 1.0];
+
+    /// The corner cells, as (x, z), of the marked ground until the user picks
+    /// others.
+    pub const GRID_MARK_DEFAULT_START: [i32; 2] = [0, 0];
+    pub const GRID_MARK_DEFAULT_END: [i32; 2] = [7, 7];
+
+    /// Size, in points, of the numbers along the sides of the marked ground.
+    pub const GROUND_LABEL_SIZE: f32 = 13.0;
+
+    /// Least distance, in points, between the centres of two neighbouring
+    /// numbers along a side of the marked ground. Numbers are left out, in
+    /// a regular pattern, to keep them this far apart.
+    pub const GROUND_LABEL_SPACING: f32 = 26.0;
+
     /// RGBA colour of the overlay on the block face a placement would target.
     pub const HIGHLIGHT_COLOR: [f32; 4] = [1.0, 0.92, 0.2, 0.42];
 

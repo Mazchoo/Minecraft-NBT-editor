@@ -359,6 +359,8 @@ impl App {
             ribbon::Command::AdjustGamma => self.viewport.begin_adjust_gamma(&self.settings),
             ribbon::Command::ToggleGrid => self.toggle_grid(),
             ribbon::Command::ToggleAxes => self.toggle_axes(),
+            ribbon::Command::MarkGround => self.viewport.begin_mark_grid(&self.settings),
+            ribbon::Command::ToggleMarkedGround => self.toggle_marked_ground(),
             // There are no blocks to lose, so nothing to confirm.
             ribbon::Command::ClearDesign if design_empty => self.clear_design(),
             _ if self.dialog.is_some() => {}
@@ -397,6 +399,8 @@ impl App {
             Some(ribbon::Action::AdjustGamma) => self.viewport.begin_adjust_gamma(&self.settings),
             Some(ribbon::Action::ToggleGrid) => self.toggle_grid(),
             Some(ribbon::Action::ToggleAxes) => self.toggle_axes(),
+            Some(ribbon::Action::MarkGround) => self.viewport.begin_mark_grid(&self.settings),
+            Some(ribbon::Action::ToggleMarkedGround) => self.toggle_marked_ground(),
             None => {}
         }
     }
@@ -413,6 +417,21 @@ impl App {
     fn toggle_axes(&mut self) {
         self.settings.show_axes = !self.settings.show_axes;
         self.settings.save();
+    }
+
+    /// Shows or hides the marked ground, and saves the choice for later
+    /// sessions.
+    fn toggle_marked_ground(&mut self) {
+        self.settings.show_marked_ground = !self.settings.show_marked_ground;
+        self.settings.save();
+    }
+
+    /// Ctrl+M opens the modal that sets the marked ground, as View > Mark
+    /// Ground does.
+    fn handle_view_shortcuts(&mut self, ui: &egui::Ui) {
+        if ui.input(|input| input.modifiers.command) && viewport::key_pressed(ui, egui::Key::M) {
+            self.viewport.begin_mark_grid(&self.settings);
+        }
     }
 
     /// Empties the world. The imported file and the undo history belong to
@@ -603,6 +622,7 @@ impl eframe::App for App {
         self.poll_preload();
         self.history.set_limit(CONFIG.undo_history_limit());
         self.handle_undo_shortcut(ui);
+        self.handle_view_shortcuts(ui);
         self.handle_tool_shortcuts(ui);
         let busy = ribbon::Busy {
             jar: self.jar_import.is_some(),

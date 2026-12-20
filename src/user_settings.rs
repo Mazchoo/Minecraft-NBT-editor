@@ -7,6 +7,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
+use crate::world::GridMark;
 
 /// The settings kept between sessions. A setting missing from the file, as
 /// one added since the file was written is, takes its default.
@@ -20,6 +21,12 @@ pub struct UserSettings {
     pub show_grid: bool,
     /// Whether the world axes are drawn, as View > Show Axes toggles.
     pub show_axes: bool,
+    /// Whether the marked ground is drawn, as View > Show Marked Ground
+    /// toggles.
+    pub show_marked_ground: bool,
+    /// The marked ground, as View > Mark Ground sets it. Kept while it is
+    /// not shown.
+    pub grid_mark: GridMark,
 }
 
 impl Default for UserSettings {
@@ -28,6 +35,8 @@ impl Default for UserSettings {
             gamma: Config::DEFAULT_GAMMA,
             show_grid: true,
             show_axes: true,
+            show_marked_ground: false,
+            grid_mark: GridMark::default(),
         }
     }
 }
@@ -98,6 +107,11 @@ mod tests {
             gamma: 1.75,
             show_grid: false,
             show_axes: true,
+            show_marked_ground: true,
+            grid_mark: GridMark {
+                start: [-3, 4],
+                end: [5, 12],
+            },
         };
         settings.save_to(&path);
         let loaded = UserSettings::load_from(&path);

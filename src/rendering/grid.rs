@@ -5,7 +5,7 @@ use glam::Mat4;
 
 use crate::config::CONFIG;
 use crate::constants;
-use crate::world::GridBounds;
+use crate::world::{GridBounds, GridMark};
 
 use super::grid_mesh::{self as grid, Vertex};
 
@@ -15,24 +15,29 @@ pub struct GridRenderer {
     bind_group: wgpu::BindGroup,
     uniform_buffer: wgpu::Buffer,
     vertex_buffer: wgpu::Buffer,
-    vertex_count: u32,
-    /// Bounds and major-line spacing the vertex buffer was built for.
-    built_for: (GridBounds, i32),
+    /// Where each part of the vertex buffer starts and ends.
+    sections: grid::Sections,
+    /// What the vertex buffer was built for.
+    built_for: GridLayout,
 }
 
-/// Builds the grid's vertex buffer, returning it with its vertex count.
+/// What the grid's lines are built from: the area they cover, the blocks
+/// between major lines and the rectangle marked, if any.
+type GridLayout = (GridBounds, i32, Option<GridMark>);
+
+/// Builds the grid's vertex buffer, returning it with where each of its
+/// parts lies.
 fn build_vertex_buffer(
     device: &wgpu::Device,
-    bounds: GridBounds,
-    spacing: i32,
-) -> (wgpu::Buffer, u32) {
-    let vertices = grid::build_vertices(bounds, spacing);
+    (bounds, spacing, mark): GridLayout,
+) -> (wgpu::Buffer, grid::Sections) {
+    let grid::GridVertices { vertices, sections } = grid::build_vertices(bounds, spacing, mark);
     let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("grid_vertices"),
         contents: bytemuck::cast_slice(&vertices),
         usage: wgpu::BufferUsages::VERTEX,
     });
-    (buffer, vertices.len() as u32)
+    (buffer, sections)
 }
 
 impl GridRenderer {
@@ -75,8 +80,12 @@ impl GridRenderer {
             }],
         });
 
-        let built_for = (GridBounds::default(), CONFIG.major_line_block_spacing());
-        let (vertex_buffer, vertex_count) = build_vertex_buffer(device, built_for.0, built_for.1);
+        let built_for = (
+            GridBounds::default(),
+            CONFIG.major_line_block_spacing(),
+            None,
+        );
+        let (vertex_buffer, sections) = build_vertex_buffer(device, built_for);
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("grid_pipeline_layout"),
@@ -133,7 +142,7 @@ impl GridRenderer {
                 bind_group,
                 uniform_buffer,
                 vertex_buffer,
-                vertex_count,
+                sections,
                 built_for,
             });
     }
@@ -154,6 +163,8 @@ pub struct GridCallback {
     pub bounds: GridBounds,
     /// Whether the grid lines are drawn.
     pub show_grid: bool,
+    /// The rectangle of ground to draw a square around.
+    pub mark: Option<GridMark>,
     /// Whether the world axes are drawn. With both hidden the camera matrix
     /// is still uploaded, as the frames are drawn with it.
     pub show_axes: bool,
@@ -171,12 +182,12 @@ impl egui_wgpu::CallbackTrait for GridCallback {
         let renderer: &mut GridRenderer = callback_resources
             .get_mut()
             .expect("GridRenderer not initialized");
-        // The lines are rebuilt only when the area or spacing changes, and
-        // not while they are hidden.
-        let wanted = (self.bounds, CONFIG.major_line_block_spacing());
-        if (self.show_grid || self.show_axes) && renderer.built_for != wanted {
-            (renderer.vertex_buffer, renderer.vertex_count) =
-                build_vertex_buffer(device, wanted.0, wanted.1);
+        // The lines are rebuilt only when the area, spacing or mark changes,
+        // and not while they are hidden.
+        let wanted = (self.bounds, CONFIG.major_line_block_spacing(), self.mark);
+        let shown = self.show_grid || self.show_axes || self.mark.is_some();
+        if shown && renderer.built_for != wanted {
+            (renderer.vertex_buffer, renderer.sections) = build_vertex_buffer(device, wanted);
             renderer.built_for = wanted;
         }
         queue.write_buffer(
@@ -196,13 +207,15 @@ impl egui_wgpu::CallbackTrait for GridCallback {
         let renderer: &GridRenderer = callback_resources
             .get()
             .expect("GridRenderer not initialized");
-        let Some(range) = grid::draw_range(renderer.vertex_count, self.show_grid, self.show_axes)
-        else {
+        let ranges = grid::draw_ranges(renderer.sections, self.show_grid, self.show_axes);
+        if ranges.is_empty() {
             return;
-        };
+        }
         render_pass.set_pipeline(&renderer.pipeline);
         render_pass.set_bind_group(0, &renderer.bind_group, &[]);
         render_pass.set_vertex_buffer(0, renderer.vertex_buffer.slice(..));
-        render_pass.draw(range, 0..1);
+        for range in ranges {
+            render_pass.draw(range, 0..1);
+        }
     }
 }

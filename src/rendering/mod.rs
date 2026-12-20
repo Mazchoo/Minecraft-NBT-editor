@@ -8,6 +8,7 @@ mod common;
 mod frames;
 mod grid;
 mod grid_mesh;
+mod ground_labels;
 mod highlight;
 mod scene_mesh;
 
@@ -16,7 +17,7 @@ use eframe::egui_wgpu::Callback;
 use glam::Mat4;
 
 use crate::textures::TextureLibrary;
-use crate::world::GridBounds;
+use crate::world::{GridBounds, GridMark};
 
 pub use block_mesh::{BlockMesh, BlockVertex, drawn_faces, drawn_quads, drawn_shape};
 pub use frames::Frames;
@@ -34,6 +35,9 @@ pub struct Scene {
     pub grid_bounds: GridBounds,
     /// Whether the reference grid lines are drawn.
     pub show_grid: bool,
+    /// The marked ground, to draw a square around with numbers beside its
+    /// cells, while it is shown.
+    pub grid_mark: Option<GridMark>,
     /// Whether the world axes are drawn.
     pub show_axes: bool,
     /// Block face to overlay as the placement target.
@@ -54,8 +58,9 @@ pub fn init(cc: &eframe::CreationContext<'_>, textures: &TextureLibrary) {
     frames::FrameRenderer::init(render_state);
 }
 
-/// Queues the scene for drawing into `rect`: blocks, then the reference grid,
-/// then the frames, then the placement highlight.
+/// Queues the scene for drawing into `rect`: blocks, then the reference grid
+/// and marked ground, then the frames, then the placement highlight, then
+/// the numbers beside the marked ground.
 pub fn paint(painter: &egui::Painter, rect: egui::Rect, scene: Scene) {
     let Scene {
         view_proj,
@@ -63,6 +68,7 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, scene: Scene) {
         mesh_updates,
         grid_bounds,
         show_grid,
+        grid_mark,
         show_axes,
         highlight,
         frames,
@@ -75,14 +81,15 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, scene: Scene) {
             updates: mesh_updates,
         },
     ));
-    // Queued even with the grid and axes hidden: the frames are drawn with
-    // the camera matrix it uploads.
+    // Queued even with the grid, axes and mark hidden: the frames are drawn
+    // with the camera matrix it uploads.
     painter.add(Callback::new_paint_callback(
         rect,
         grid::GridCallback {
             view_proj,
             bounds: grid_bounds,
             show_grid,
+            mark: grid_mark,
             show_axes,
         },
     ));
@@ -97,4 +104,7 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, scene: Scene) {
             target: highlight,
         },
     ));
+    if let Some(mark) = grid_mark {
+        ground_labels::paint(painter, rect, mark, view_proj);
+    }
 }
