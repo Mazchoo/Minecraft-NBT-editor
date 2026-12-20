@@ -10,6 +10,7 @@ mod custom_block_keys;
 mod custom_export_keys;
 mod export;
 mod import;
+mod modals;
 mod models;
 mod nbt;
 mod rendering;

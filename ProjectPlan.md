@@ -528,7 +528,8 @@ not moved.
     it is. Picking a block in the block picker, or changing its variant with Tab, makes that
     block the current one, without a rotation. A block placed by Extend, Flip or Duplicate,
     or changed by Rotate or Variant, becomes the current one as it then is; one of another block also picks that block in the
-    block picker, when the picker lists it. Push and undo leave it alone.
+    block picker, when the picker lists it. A block selected by a single click with the Select
+    tool, without Ctrl, becomes the current one in the same way. Push and undo leave it alone.
 *   Extend does not start from the current block but from the picked block in the variant
     chosen with Tab, so that the bottom of the block always goes to the hit face.
 *   The hotbar shows the current block at its left end: an icon,
@@ -728,7 +729,7 @@ There are also layers to classify blocks and entities and determine individual b
 
 ## Open Issues
 
-- Importing pushes by blocks below y = 0, investigate and fix
 - Add a select all functionality
+- Ctrl + X should do cut on the selection
 - Resources need to use a namespace folder and not just one folder
 - Support mods block import

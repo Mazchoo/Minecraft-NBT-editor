@@ -96,6 +96,11 @@ src/
     mod.rs
     left_panel.rs        # tool sidebar (tool enum + buttons)
     right_panel.rs       # block search field + block picker list
+  modals/                # one module per modal; the viewport opens and acts on them
+    mod.rs               # Outcome (open, cancelled, confirmed)
+    offset_selection.rs  # Offset Selection (Ctrl+T)
+    flip_selection.rs    # Flip Selection (Ctrl+F)
+    adjust_gamma.rs      # Adjust Gamma (View menu)
   viewport/
     mod.rs               # viewport widget: input handling, hands a Scene to rendering
     camera.rs            # camera state, view/projection math, zoom + pan logic
