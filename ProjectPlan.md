@@ -402,7 +402,8 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
     | Middle of a vertical edge (4) | Post with the two arms that go around that edge |
     | Middle of the face | Lone post |
 *   **Click** with Rotate turns the highlighted block about the axis through the hit face (6.6).
-*   **Click** with Variant changes the highlighted block to its next variant (6.8).
+*   **Click** with Variant changes the highlighted block to its next variant (6.8). **Right
+    click** changes it to its previous variant instead of deleting it.
 *   **Click** with Push moves the highlighted block one cell away from the hit face, together
     with the unbroken row of blocks behind it in that direction. Block states are unchanged.
 *   **Click** with Flip places a mirror image of the highlighted block, across the hit face, in the
@@ -429,7 +430,7 @@ with the Square tool, `Config::HIGHLIGHT_OVAL_COLOR` with the Oval tool, `Config
     in the cuboid, as one `PlaceEllipsoid`. The highlight covers the oval inscribed in the base
     while it is set out, then the outside of the ellipsoid. A cell is in the ellipsoid when its
     centre is inside it or on its surface, so a cubic cuboid gives a ball.
-*   **Right click** removes the highlighted block.
+*   **Right click** removes the highlighted block, except with the Variant and Select tools.
 *   **Right click** with Square, while no rectangle is being set out, sets the first corner of a
     rectangle of blocks to remove instead. The rectangle lies in the layer of the clicked block
     (on the ground, the cells against it on the viewer's side); its opposite corner follows the cursor as when placing,
@@ -629,9 +630,11 @@ to `face`, so `face` and its opposite swap. Only the block's properties change:
 
 `ModelLibrary::next_variant(name, properties)` gives the state after a placed block's in the
 block's list of states (6.5), wrapping from the last to the first.
+`ModelLibrary::previous_variant` gives the state before it, wrapping from the first to the last;
+a right click with the Variant tool uses it.
 
 *   The block's current state is the first listed state whose properties it all has.
-*   A block that matches no listed state goes to the first.
+*   A block that matches no listed state goes to the first, or backwards to the last.
 *   Properties the listed states do not name are kept.
 *   A block with one state does not change.
 
@@ -725,8 +728,6 @@ There are also layers to classify blocks and entities and determine individual b
 
 ## Open Issues
 
-- Placing a block (wall shows a bug) should place the most basic block first
-- Right clicking on a variant should go backwards in the cycle
 - Importing pushes by blocks below y = 0, investigate and fix
 - Add a select all functionality
 - Resources need to use a namespace folder and not just one folder

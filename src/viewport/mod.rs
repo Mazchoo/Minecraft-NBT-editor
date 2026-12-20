@@ -828,6 +828,27 @@ impl Viewport {
                 {
                     ui.ctx().request_repaint();
                 }
+            } else if tool == Tool::Variant {
+                // Right click with the Variant tool runs the cycle backwards:
+                // the block changes to its previous variant, and becomes the
+                // current block as a left click's does.
+                let previous = hit.and_then(|target| {
+                    let state = world.get(target.cell)?;
+                    let properties = models.previous_variant(&state.name, &state.properties)?;
+                    Some((
+                        target.cell,
+                        BlockState {
+                            name: state.name.clone(),
+                            properties,
+                        },
+                    ))
+                });
+                if let Some((cell, previous)) = previous
+                    && history.execute(world, ChangeVariant::new(cell, previous.properties.clone()))
+                {
+                    current_block.placed(&previous, models);
+                    ui.ctx().request_repaint();
+                }
             } else if let Some(target) = hit
                 && history.execute(world, RemoveBlock::new(target.cell))
             {

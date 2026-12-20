@@ -356,15 +356,37 @@ impl ModelLibrary {
         name: &str,
         properties: &BTreeMap<String, String>,
     ) -> Option<BTreeMap<String, String>> {
+        self.stepped_variant(name, properties, false)
+    }
+
+    /// As [`Self::next_variant`], but the state before: the cycle run
+    /// backwards. A state that matches no variant goes to the last.
+    pub fn previous_variant(
+        &self,
+        name: &str,
+        properties: &BTreeMap<String, String>,
+    ) -> Option<BTreeMap<String, String>> {
+        self.stepped_variant(name, properties, true)
+    }
+
+    fn stepped_variant(
+        &self,
+        name: &str,
+        properties: &BTreeMap<String, String>,
+        backwards: bool,
+    ) -> Option<BTreeMap<String, String>> {
         let (variants, _) = self.variants(&asset_stem(name));
         let matches = |variant: &BTreeMap<String, String>| {
             variant
                 .iter()
                 .all(|(name, value)| properties.get(name) == Some(value))
         };
-        let next = match variants.iter().position(matches) {
-            Some(current) => (current + 1) % variants.len(),
-            None => 0,
+        let last = variants.len() - 1;
+        let next = match (variants.iter().position(matches), backwards) {
+            (Some(current), false) => (current + 1) % variants.len(),
+            (Some(current), true) => current.checked_sub(1).unwrap_or(last),
+            (None, false) => 0,
+            (None, true) => last,
         };
         let mut out = properties.clone();
         out.extend(
@@ -1245,6 +1267,24 @@ mod tests {
         // A block with a single state has no next one.
         assert_eq!(
             library.next_variant("minecraft:unknown", &BTreeMap::new()),
+            None
+        );
+        // Backwards, the first variant wraps to the last, and a state
+        // matching no variant goes to the last.
+        assert_eq!(
+            library.previous_variant("minecraft:pebble", &props("axis", "y")),
+            Some(props("axis", "x"))
+        );
+        assert_eq!(
+            library.previous_variant("minecraft:pebble", &props("axis", "x")),
+            Some(props("axis", "y"))
+        );
+        assert_eq!(
+            library.previous_variant("minecraft:pebble", &BTreeMap::new()),
+            Some(props("axis", "y"))
+        );
+        assert_eq!(
+            library.previous_variant("minecraft:unknown", &BTreeMap::new()),
             None
         );
         fs::remove_dir_all(dir).ok();
