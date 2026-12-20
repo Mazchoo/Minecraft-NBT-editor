@@ -729,6 +729,5 @@ There are also layers to classify blocks and entities and determine individual b
 
 ## Open Issues
 
-- Ctrl + X should do cut on the selection
 - Resources need to use a namespace folder and not just one folder
 - Support mods block import

@@ -24,7 +24,7 @@ use crate::rendering::{
 use crate::textures::TextureLibrary;
 use crate::transactions::{
     ChangeVariant, History, MoveBlocks, PasteBlocks, PlaceBlock, PlaceCuboid, PlaceEllipsoid, PlaceOval,
-    PlaceSquare, PushBlocks, RemoveBlock, RemoveCuboid, RemoveEllipsoid, RemoveOval, RemoveSquare,
+    PlaceSquare, PushBlocks, RemoveBlock, CutBlocks, RemoveCuboid, RemoveEllipsoid, RemoveOval, RemoveSquare,
 };
 use crate::ui::left_panel::Tool;
 use crate::user_settings::UserSettings;
@@ -295,14 +295,26 @@ impl Viewport {
         self.show_offset_modal(ui.ctx(), world, history);
         let flip_preview = self.show_flip_modal(ui.ctx(), world, history);
         self.show_gamma_modal(ui.ctx(), settings);
-        let (copy, paste) = clipboard_commands(ui);
-        if copy {
+        let (copy, cut, paste) = clipboard_commands(ui);
+        // A modal that acts on the selection keeps its blocks in place.
+        let cut = cut && self.offset_modal.is_none() && self.flip_modal.is_none();
+        if copy || cut {
             let count = self.selection.copy(world);
             if count > 0 {
                 // Ctrl+V reaches the editor only while the system clipboard
                 // holds text.
+                let verb = if cut { "cut" } else { "copied" };
                 ui.ctx()
-                    .copy_text(format!("{count} blocks copied in the NBT editor"));
+                    .copy_text(format!("{count} blocks {verb} in the NBT editor"));
+                // Ctrl+X takes the selected blocks out of the world and
+                // goes straight to positioning them, as after Ctrl+V.
+                // Dropping the paste leaves them cut: Ctrl+V picks them up
+                // again and Ctrl+Z puts them back.
+                if cut && history.execute(world, CutBlocks::new(self.selection.cells())) {
+                    self.select_shape = None;
+                    self.selection.clear();
+                    self.selection.begin_paste();
+                }
             }
         }
         if paste {
@@ -809,17 +821,18 @@ pub fn key_pressed(ui: &egui::Ui, key: egui::Key) -> bool {
     })
 }
 
-/// Whether Ctrl+C and Ctrl+V were pressed this frame. egui reports them as
-/// copy and paste events, not as keys. Both are left to a text field that has
-/// keyboard focus.
-fn clipboard_commands(ui: &egui::Ui) -> (bool, bool) {
+/// Whether Ctrl+C, Ctrl+X and Ctrl+V were pressed this frame. egui reports
+/// them as copy, cut and paste events, not as keys. All are left to a text
+/// field that has keyboard focus.
+fn clipboard_commands(ui: &egui::Ui) -> (bool, bool, bool) {
     if keyboard_taken(ui.ctx()) {
-        return (false, false);
+        return (false, false, false);
     }
     ui.input(|input| {
         let any = |wanted: fn(&egui::Event) -> bool| input.events.iter().any(wanted);
         (
             any(|event| matches!(event, egui::Event::Copy)),
+            any(|event| matches!(event, egui::Event::Cut)),
             any(|event| matches!(event, egui::Event::Paste(_))),
         )
     })

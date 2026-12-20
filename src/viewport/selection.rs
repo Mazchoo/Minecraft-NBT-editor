@@ -1,5 +1,6 @@
-//! The blocks picked with the Select tool, the copy of them taken with Ctrl+C, and the
-//! paste of that copy being positioned after Ctrl+V.
+//! The blocks picked with the Select tool, the copy of them taken with Ctrl+C
+//! or Ctrl+X, and the paste of that copy being positioned after Ctrl+V or
+//! Ctrl+X.
 
 use std::collections::HashSet;
 use std::sync::Arc;
