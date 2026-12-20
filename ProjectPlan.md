@@ -725,10 +725,9 @@ There are also layers to classify blocks and entities and determine individual b
 
 ## Open Issues
 
-- Right clicking in selection mode should remove the selection, not the block
-- Placing a block (stairs shows a bug) should place the most basic block first
+- Placing a block (wall shows a bug) should place the most basic block first
 - Right clicking on a variant should go backwards in the cycle
-- Support mods block import
 - Importing pushes by blocks below y = 0, investigate and fix
 - Add a select all functionality
 - Resources need to use a namespace folder and not just one folder
+- Support mods block import

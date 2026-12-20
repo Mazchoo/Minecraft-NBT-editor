@@ -76,6 +76,15 @@ impl Selection {
         }
     }
 
+    /// Deselects the block in `cell`. Returns whether it was selected.
+    pub fn remove(&mut self, cell: IVec3) -> bool {
+        let removed = self.cells.remove(&cell);
+        if removed {
+            self.refresh_frames();
+        }
+        removed
+    }
+
     /// Makes `cells` the whole selection.
     pub fn replace(&mut self, cells: impl IntoIterator<Item = IVec3>) {
         self.cells.clear();
@@ -234,6 +243,17 @@ mod tests {
         selection.pick(Some(IVec3::ZERO), false);
         selection.add([IVec3::X, IVec3::ZERO, IVec3::Y]);
         assert_eq!(selected(&selection), [[0, 0, 0], [0, 1, 0], [1, 0, 0]]);
+    }
+
+    #[test]
+    fn a_removed_cell_leaves_the_selection() {
+        let mut selection = Selection::new();
+        selection.pick(Some(IVec3::ZERO), false);
+        selection.pick(Some(IVec3::X), true);
+        assert!(selection.remove(IVec3::ZERO));
+        assert_eq!(selected(&selection), [[1, 0, 0]]);
+        assert!(!selection.remove(IVec3::Y));
+        assert_eq!(selected(&selection), [[1, 0, 0]]);
     }
 
     #[test]

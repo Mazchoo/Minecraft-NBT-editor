@@ -818,6 +818,16 @@ impl Viewport {
                     // The cursor is off the rectangle's plane: keep waiting.
                     (Some(_), None) => {}
                 }
+            } else if tool == Tool::Select {
+                // Right click with the Select tool deselects the block under
+                // the cursor and leaves the block itself alone. The frames
+                // for this frame are already collected, so the change shows
+                // on the next one.
+                if let Some(target) = hit
+                    && self.selection.remove(target.cell)
+                {
+                    ui.ctx().request_repaint();
+                }
             } else if let Some(target) = hit
                 && history.execute(world, RemoveBlock::new(target.cell))
             {
