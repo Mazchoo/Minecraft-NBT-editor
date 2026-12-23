@@ -33,6 +33,25 @@ pub const USER_SETTINGS_FILE: &str = "user_settings.json";
 /// File name of the blockstate cache manifest at the repository root.
 pub const BLOCKSTATES_MANIFEST_FILE: &str = "_blockstates.cache.json";
 
+/// File name of the block tag cache manifest at the repository root.
+pub const BLOCK_TAGS_MANIFEST_FILE: &str = "_block_tags.cache.json";
+
+/// Folders, under `data/{namespace}/tags/`, of block tags: `blocks` before
+/// Minecraft 1.21 and `block` from then on.
+pub const BLOCK_TAG_DIRS: [&str; 2] = ["blocks", "block"];
+
+/// Block tag of signs standing on a post.
+pub const STANDING_SIGNS_TAG: &str = "minecraft:standing_signs";
+
+/// Block tag of signs flat against a wall.
+pub const WALL_SIGNS_TAG: &str = "minecraft:wall_signs";
+
+/// Block tag of signs hanging on chains below a ceiling.
+pub const CEILING_HANGING_SIGNS_TAG: &str = "minecraft:ceiling_hanging_signs";
+
+/// Block tag of signs hanging on chains below a bar that juts from a wall.
+pub const WALL_HANGING_SIGNS_TAG: &str = "minecraft:wall_hanging_signs";
+
 /// Share of the hotbar's remaining width a label may fill before it is cut
 /// off, leaving room for the labels after it.
 pub const HOTBAR_LABEL_WIDTH_FRACTION: f32 = 0.5;

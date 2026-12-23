@@ -14,12 +14,19 @@ impl Config {
     const DEFAULT_MAJOR_LINE_BLOCK_SPACING: i32 = 8;
     const DEFAULT_UNDO_HISTORY_LIMIT: usize = 100;
 
-    // Total texture memory usage in theory:
-    // 4 bytes for rgba * 256 layers * 16^2 (TEXTURE_SIZE) * 16^2 (TEXTURE_PAGE_TILES) = 64MB
+    // Texture memory of one page, a layer of the GPU texture array:
+    // 4 bytes for rgba * tile side^2 * 16^2 (TEXTURE_PAGE_TILES): 256 KiB
+    // with 16 pixel tiles, 16 MiB with 128 pixel ones. Only the textures of
+    // blocks in the design take up tiles.
 
-    /// Width and height, in pixels, of one block texture on the GPU. Larger
-    /// source images and animation strips are resampled to this size.
+    /// Width and height, in pixels, of a vanilla block texture, and the
+    /// smallest size of a texture tile on the GPU. The tiles are as large
+    /// as the largest texture in use needs, so that none loses pixels.
     pub const TEXTURE_SIZE: u32 = 16;
+
+    /// Largest width and height, in pixels, of a texture tile on the GPU.
+    /// Only a texture larger than this is scaled down.
+    pub const MAX_TEXTURE_SIZE: u32 = 128;
 
     /// Block textures across (and down) each layer of the GPU texture array.
     /// Max textures = TEXTURE_PAGE_TILES² × 256 (the device's texture array layer limit).
@@ -257,6 +264,11 @@ impl Config {
     /// Manifest mapping block names to their blockstate definitions.
     pub fn blockstates_manifest_path() -> PathBuf {
         Path::new(".").join(constants::BLOCKSTATES_MANIFEST_FILE)
+    }
+
+    /// Manifest mapping block tags to the blocks and tags they list.
+    pub fn block_tags_manifest_path() -> PathBuf {
+        Path::new(".").join(constants::BLOCK_TAGS_MANIFEST_FILE)
     }
 
     /// The user's settings kept between sessions.

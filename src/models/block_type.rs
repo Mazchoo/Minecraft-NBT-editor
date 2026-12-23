@@ -7,6 +7,7 @@ use super::end_portal::EndPortalKind;
 use super::head::HeadKind;
 use super::sign::SignKind;
 use crate::custom_block_keys::CustomBlockKey;
+use std::collections::BTreeSet;
 
 /// Classification of a resolved block. Families are opt-in specialisations;
 /// anything with geometry that no family claims is [`Self::Elements`].
@@ -42,12 +43,19 @@ pub enum BlockType {
 impl BlockType {
     /// Classifies a resolved block. Degenerate cases first, then families,
     /// then [`Self::Elements`].
-    pub fn classify(name: &str, parent_stem: Option<&str>, has_geometry: bool) -> Self {
+    ///
+    /// `tags` are the block tags the block is in, which tell a sign.
+    pub fn classify(
+        name: &str,
+        tags: &BTreeSet<String>,
+        parent_stem: Option<&str>,
+        has_geometry: bool,
+    ) -> Self {
         if is_invisible(name) {
             return Self::Invisible;
         }
         if !has_geometry {
-            if let Some(kind) = SignKind::from_name(name) {
+            if let Some(kind) = SignKind::from_tags(tags) {
                 return Self::Sign(kind);
             }
             if let Some(kind) = BannerKind::from_name(name) {
@@ -94,57 +102,74 @@ fn is_invisible(name: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// Classifies a block that is in no tag.
+    fn untagged(name: &str, parent_stem: Option<&str>, has_geometry: bool) -> BlockType {
+        BlockType::classify(name, &BTreeSet::new(), parent_stem, has_geometry)
+    }
+
+    fn tagged(tag: &str) -> BTreeSet<String> {
+        BTreeSet::from([tag.to_owned()])
+    }
+
+    #[test]
+    fn a_sign_is_told_by_its_tags_whatever_its_name_or_namespace() {
+        let wall = tagged(crate::constants::WALL_SIGNS_TAG);
+        for name in ["minecraft:oak_wall_sign", "cobblemon:apricorn_wall_sign"] {
+            assert_eq!(
+                BlockType::classify(name, &wall, None, false),
+                BlockType::Sign(SignKind::Wall)
+            );
+            // The name alone says nothing.
+            assert_eq!(untagged(name, None, false), BlockType::BlockEntity);
+        }
+        // A tagged block whose model has geometry is drawn from it.
+        assert_eq!(
+            BlockType::classify("create:sign", &wall, None, true),
+            BlockType::Elements
+        );
+    }
+
     #[test]
     fn classify_order_invisible_then_entity_then_family() {
         assert_eq!(
-            BlockType::classify("minecraft:air", Some("minecraft:block/cube_all"), true),
+            untagged("minecraft:air", Some("minecraft:block/cube_all"), true),
             BlockType::Invisible
         );
         assert_eq!(
-            BlockType::classify("minecraft:shulker_box", None, false),
+            untagged("minecraft:shulker_box", None, false),
             BlockType::BlockEntity
         );
         assert_eq!(
-            BlockType::classify("minecraft:trapped_chest", None, false),
+            untagged("minecraft:trapped_chest", None, false),
             BlockType::Chest(ChestKind::Trapped)
         );
         assert_eq!(
-            BlockType::classify("minecraft:oak_wall_sign", None, false),
-            BlockType::Sign(SignKind::Wall)
-        );
-        assert_eq!(
-            BlockType::classify("minecraft:red_wall_banner", None, false),
+            untagged("minecraft:red_wall_banner", None, false),
             BlockType::Banner(BannerKind::Wall)
         );
         assert_eq!(
-            BlockType::classify("minecraft:dragon_wall_head", None, false),
+            untagged("minecraft:dragon_wall_head", None, false),
             BlockType::Head(HeadKind {
                 mob: crate::models::head::HeadMob::Dragon,
                 wall: true
             })
         );
+        assert_eq!(untagged("minecraft:lime_bed", None, false), BlockType::Bed);
         assert_eq!(
-            BlockType::classify("minecraft:lime_bed", None, false),
-            BlockType::Bed
-        );
-        assert_eq!(
-            BlockType::classify("minecraft:conduit", None, false),
+            untagged("minecraft:conduit", None, false),
             BlockType::Conduit
         );
         assert_eq!(
-            BlockType::classify("minecraft:end_gateway", None, false),
+            untagged("minecraft:end_gateway", None, false),
             BlockType::EndPortal(EndPortalKind::Gateway)
         );
+        assert_eq!(untagged("minecraft:water", None, false), BlockType::Liquid);
         assert_eq!(
-            BlockType::classify("minecraft:water", None, false),
-            BlockType::Liquid
-        );
-        assert_eq!(
-            BlockType::classify("minecraft:stone", Some("minecraft:block/cube_all"), true),
+            untagged("minecraft:stone", Some("minecraft:block/cube_all"), true),
             BlockType::Basic(BasicBlock::All)
         );
         assert_eq!(
-            BlockType::classify(
+            untagged(
                 "minecraft:quartz_pillar",
                 Some("minecraft:block/cube_column"),
                 true
@@ -152,7 +177,7 @@ mod tests {
             BlockType::Basic(BasicBlock::Column)
         );
         assert_eq!(
-            BlockType::classify("minecraft:oak_stairs", Some("minecraft:block/stairs"), true),
+            untagged("minecraft:oak_stairs", Some("minecraft:block/stairs"), true),
             BlockType::Elements
         );
     }

@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -10,8 +10,11 @@ use crate::config::Config;
 use crate::custom_block_keys::CustomBlockKey;
 use crate::import::jar::JarError;
 use crate::import::jar::models::import_into_cache;
+use crate::import::jar::tags::{self, BlockTags};
+use crate::models::has_sign_structure::has_hanging_sign_structure;
+use crate::models::has_wall_sign_structure::has_wall_hanging_sign_structure;
 use crate::models::{Face, StateRotation};
-use crate::resource_id::{block_asset, block_of_asset, resource_id, vanilla_block_asset};
+use crate::resource_id::{block_asset, block_of_asset, resource_id, split, vanilla_block_asset};
 use crate::variants_constants::{AXIS_PROPERTY, FACING_PROPERTY, TURN_PROPERTY};
 
 use super::block_definition::{AppliedModel, BlockDefinition};
@@ -37,6 +40,10 @@ pub struct ModelLibrary {
     block_names: Vec<String>,
     /// Last observed mtime of [`Self::definitions_path`].
     definitions_mtime: Option<SystemTime>,
+    /// What each block tag lists, as the jars wrote it.
+    tags: BlockTags,
+    /// Every tag each block is in, by block id, worked out from `tags`.
+    block_tags: BTreeMap<String, BTreeSet<String>>,
     resolved: RefCell<HashMap<ResolveKey, Arc<ResolvedBlock>>>,
     /// Parsed geometry of the model files read so far, by model id. Filled
     /// ahead of use by [`Self::apply_preloaded`], so that resolving a block
@@ -59,6 +66,9 @@ struct ResolveKey {
 #[allow(dead_code)] // consumed by `Block::from_resolved` once the viewport draws blocks
 pub struct ResolvedBlock {
     pub properties: BTreeMap<String, String>,
+    /// The block tags the block is in, which tell what kind of block it is
+    /// when its model does not.
+    pub tags: BTreeSet<String>,
     /// Id of the immediate parent model, used to classify
     /// [`crate::models::BlockType`].
     pub parent_stem: Option<String>,
@@ -117,10 +127,18 @@ impl ModelLibrary {
             Config::model_cache_dir().to_path_buf(),
             Config::models_manifest_path(),
             Config::blockstates_manifest_path(),
+            &Config::block_tags_manifest_path(),
         )
     }
 
-    fn from_paths(cache_dir: PathBuf, manifest_path: PathBuf, definitions_path: PathBuf) -> Self {
+    fn from_paths(
+        cache_dir: PathBuf,
+        manifest_path: PathBuf,
+        definitions_path: PathBuf,
+        tags_path: &Path,
+    ) -> Self {
+        let tags = tags::load_manifest(tags_path);
+        let block_tags = tags::tags_of_blocks(&tags);
         let models = load_manifest(&manifest_path);
         let names = sorted_names(&models);
         let manifest_mtime = file_mtime(&manifest_path);
@@ -136,6 +154,8 @@ impl ModelLibrary {
             definitions,
             block_names: Vec::new(),
             definitions_mtime,
+            tags,
+            block_tags,
             resolved: RefCell::new(HashMap::new()),
             geometry: RefCell::new(HashMap::new()),
         };
@@ -148,7 +168,8 @@ impl ModelLibrary {
         let cache_dir = cache_dir.into();
         let manifest_path = cache_dir.join(crate::constants::MODELS_MANIFEST_FILE);
         let definitions_path = cache_dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE);
-        Self::from_paths(cache_dir, manifest_path, definitions_path)
+        let tags_path = cache_dir.join(crate::constants::BLOCK_TAGS_MANIFEST_FILE);
+        Self::from_paths(cache_dir, manifest_path, definitions_path, &tags_path)
     }
 
     /// Extracts block models from a Minecraft client jar into the cache and rewrites the manifest.
@@ -165,11 +186,26 @@ impl ModelLibrary {
         &self.cache_dir
     }
 
+    /// Every model record and blockstate definition, by key, and what each
+    /// block tag lists: what an import layered onto the cache starts from.
+    pub(crate) fn records(
+        &self,
+    ) -> (
+        &HashMap<String, BlockModel>,
+        &HashMap<String, BlockDefinition>,
+        &BlockTags,
+    ) {
+        (&self.models, &self.definitions, &self.tags)
+    }
+
     pub(crate) fn apply_import(
         &mut self,
         models: HashMap<String, BlockModel>,
         definitions: HashMap<String, BlockDefinition>,
+        tags: BlockTags,
     ) {
+        self.block_tags = tags::tags_of_blocks(&tags);
+        self.tags = tags;
         self.replace_models(models);
         self.manifest_mtime = file_mtime(&self.manifest_path);
         self.replace_definitions(definitions);
@@ -269,8 +305,9 @@ impl ModelLibrary {
         }
     }
 
-    /// Sorted block ids for the picker, one per block whatever its
-    /// variants. A cache imported before blockstates were kept has no
+    /// Block ids for the picker, one per block whatever its variants,
+    /// sorted by the name the picker lists them under: the id without its
+    /// namespace. A cache imported before blockstates were kept has no
     /// definitions and lists the blocks its models are named after instead.
     pub fn block_names(&self) -> &[String] {
         &self.block_names
@@ -422,19 +459,20 @@ impl ModelLibrary {
     }
 
     fn rebuild_block_names(&mut self) {
-        self.block_names = if self.definitions.is_empty() {
-            let mut names: Vec<String> = self
-                .names
+        let mut names: Vec<String> = if self.definitions.is_empty() {
+            self.names
                 .iter()
                 .filter_map(|model| block_of_asset(model))
-                .collect();
-            names.sort();
-            names
+                .collect()
         } else {
-            let mut names: Vec<String> = self.definitions.keys().cloned().collect();
-            names.sort();
-            names
+            self.definitions.keys().cloned().collect()
         };
+        // Blocks of the same name stay in the order of their namespaces.
+        names.sort_by(|a, b| {
+            let ((a_namespace, a_path), (b_namespace, b_path)) = (split(a), split(b));
+            (a_path, a_namespace).cmp(&(b_path, b_namespace))
+        });
+        self.block_names = names;
     }
 
     /// Resolves one NBT palette entry into geometry. Always returns a usable block;
@@ -476,8 +514,12 @@ impl ModelLibrary {
                 ),
             };
 
+        let tags = self.block_tags.get(&id).cloned().unwrap_or_default();
+        let hanging_sign =
+            has_hanging_sign_structure(&tags) || has_wall_hanging_sign_structure(&tags);
         let mut block = ResolvedBlock {
             properties: properties.clone(),
+            tags,
             parent_stem: None,
             particle_texture: None,
             chain_texture: None,
@@ -495,10 +537,6 @@ impl ModelLibrary {
             }
             block.parts.push(part);
         }
-        let hanging_sign = matches!(
-            CustomBlockKey::from_name(&id),
-            Some(CustomBlockKey::HangingSign | CustomBlockKey::WallHangingSign)
-        );
         if hanging_sign && block.parts.first().is_some_and(|part| part.block_entity) {
             block.chain_texture = self.chain_texture();
         }
@@ -1056,6 +1094,19 @@ mod tests {
     #[test]
     fn resolve_wall_signs_share_the_standing_sign_model() {
         let dir = temp_dir("model-library-signs");
+        // As vanilla and a mod list them: the mod adds its tag to vanilla's.
+        fs::write(
+            dir.join(crate::constants::BLOCK_TAGS_MANIFEST_FILE),
+            r##"{
+                "minecraft:ceiling_hanging_signs": ["minecraft:oak_hanging_sign"],
+                "minecraft:wall_hanging_signs": [
+                    "minecraft:oak_wall_hanging_sign",
+                    "#cobblemon:wall_hanging_signs"
+                ],
+                "cobblemon:wall_hanging_signs": ["cobblemon:apricorn_wall_hanging_sign"]
+            }"##,
+        )
+        .unwrap();
         fs::write(
             dir.join(crate::constants::MODELS_MANIFEST_FILE),
             r##"{
@@ -1102,6 +1153,11 @@ mod tests {
             hanging.chain_texture.as_deref(),
             Some("minecraft:block/chain")
         );
+        assert!(hanging.tags.contains("minecraft:wall_hanging_signs"));
+        // A mod's hanging sign is in vanilla's tag through its own.
+        let apricorn = library.resolve("cobblemon:apricorn_wall_hanging_sign", &empty);
+        assert!(apricorn.tags.contains("minecraft:wall_hanging_signs"));
+        assert!(wall.tags.is_empty());
         fs::remove_dir_all(dir).ok();
     }
 
@@ -1303,6 +1359,40 @@ mod tests {
         let (variants, start) = library.variants("minecraft:pair");
         assert_eq!(variants, [props("on", "false"), props("on", "true")]);
         assert_eq!(start, 0);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn picker_lists_blocks_in_the_order_of_their_names_without_namespaces() {
+        let dir = temp_dir("model-library-picker-order");
+        let definition =
+            r#"{"variants": [{"properties": {}, "apply": {"model": "minecraft:block/stone"}}]}"#;
+        let entries: Vec<String> = [
+            "create:stone",
+            "minecraft:birch",
+            "minecraft:stone",
+            "vinery:apple",
+        ]
+        .iter()
+        .map(|block| format!("{block:?}: {definition}"))
+        .collect();
+        fs::write(
+            dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
+            format!("{{{}}}", entries.join(",")),
+        )
+        .unwrap();
+
+        let library = ModelLibrary::from_cache_dir(&dir);
+        assert_eq!(
+            library.block_names(),
+            [
+                "vinery:apple",
+                "minecraft:birch",
+                "create:stone",
+                "minecraft:stone"
+            ]
+        );
+
         fs::remove_dir_all(dir).ok();
     }
 

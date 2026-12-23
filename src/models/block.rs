@@ -313,7 +313,12 @@ impl Block {
         let has_geometry =
             resolved.parts.is_empty() || resolved.parts.iter().any(|part| !part.block_entity);
         let mut block_type =
-            BlockType::classify(&name, resolved.parent_stem.as_deref(), has_geometry);
+            BlockType::classify(
+                &name,
+                &resolved.tags,
+                resolved.parent_stem.as_deref(),
+                has_geometry,
+            );
         // The Rotate tool's free turn, applied to every part after its own
         // rotation.
         let turn = StateRotation::from_turn_property(&properties);

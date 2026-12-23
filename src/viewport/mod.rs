@@ -1293,6 +1293,15 @@ mod tests {
             ),
         )
         .unwrap();
+        // The signs are in the tags vanilla lists them in.
+        std::fs::write(
+            dir.join(crate::constants::BLOCK_TAGS_MANIFEST_FILE),
+            r#"{
+                "minecraft:standing_signs": ["minecraft:oak_sign"],
+                "minecraft:wall_signs": ["minecraft:oak_wall_sign"]
+            }"#,
+        )
+        .unwrap();
         let models = ModelLibrary::from_cache_dir(&dir);
         std::fs::remove_dir_all(dir).ok();
         models

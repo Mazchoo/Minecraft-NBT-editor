@@ -21,6 +21,8 @@ pub enum Action {
     /// Show or hide the marked ground.
     ToggleMarkedGround,
     SetJar(PathBuf),
+    /// Mod jars to add to the end of the load order, in the order picked.
+    ImportMods(Vec<PathBuf>),
     ImportNbt(PathBuf),
     ExportNbt(PathBuf),
     ExportObj(PathBuf),
@@ -40,6 +42,7 @@ pub enum Command {
     MarkGround,
     ToggleMarkedGround,
     SetJar,
+    ImportMod,
     ImportNbt,
     ExportNbt,
     ExportObj,
@@ -76,6 +79,10 @@ impl Command {
             Self::SetJar => {
                 let dialog = file("Set Minecraft Jar", "Minecraft Jar", "jar");
                 Box::new(move || dialog.pick_file().map(Action::SetJar))
+            }
+            Self::ImportMod => {
+                let dialog = file("Import Mod", "Mod Jar", "jar");
+                Box::new(move || dialog.pick_files().map(Action::ImportMods))
             }
             Self::ExportNbt => {
                 let dialog =
@@ -142,6 +149,7 @@ pub fn show(
             };
             entry(ui, !busy.nbt, "Import NBT", Command::ImportNbt);
             entry(ui, !busy.jar, "Set Minecraft Jar", Command::SetJar);
+            entry(ui, !busy.jar, "Import Mod", Command::ImportMod);
             ui.separator();
             entry(ui, !busy.nbt, "Export NBT", Command::ExportNbt);
             entry(ui, !busy.nbt, "Export OBJ", Command::ExportObj);

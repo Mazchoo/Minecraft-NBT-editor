@@ -2,7 +2,7 @@
 //! file beside the caches. The file belongs to one machine and is not checked
 //! in.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +27,12 @@ pub struct UserSettings {
     /// The marked ground, as View > Mark Ground sets it. Kept while it is
     /// not shown.
     pub grid_mark: GridMark,
+    /// The Minecraft client jar File > Set Minecraft Jar last imported: the
+    /// first jar of the load order. `None` until a jar is set.
+    pub minecraft_jar: Option<PathBuf>,
+    /// The mod jars File > Import Mod imported, in load order: each one's
+    /// assets replace those of the same id in the jars before it.
+    pub mods: Vec<PathBuf>,
 }
 
 impl Default for UserSettings {
@@ -37,6 +43,8 @@ impl Default for UserSettings {
             show_axes: true,
             show_marked_ground: false,
             grid_mark: GridMark::default(),
+            minecraft_jar: None,
+            mods: Vec::new(),
         }
     }
 }
@@ -118,6 +126,8 @@ mod tests {
                 start: [-3, 4],
                 end: [5, 12],
             },
+            minecraft_jar: Some("client.jar".into()),
+            mods: vec!["vinery.jar".into(), "create.jar".into()],
         };
         settings.save_to(&path);
         let loaded = UserSettings::load_from(&path);

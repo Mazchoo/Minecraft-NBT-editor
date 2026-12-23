@@ -1,12 +1,14 @@
-//! Importing textures, block models and blockstates from a Minecraft client jar.
+//! Importing textures, block models and blockstates from the Minecraft client
+//! jar and mod jars, in load order.
 
 pub(crate) mod models;
+pub(crate) mod tags;
 pub(crate) mod textures;
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::block_models::{BlockDefinition, BlockModel};
 use crate::resource_id::cache_file;
@@ -34,11 +36,17 @@ impl AssetPath {
     /// `textures`, `blockstates`). `None` for any other entry, and for one
     /// whose namespace or path could not be a file inside a cache directory.
     pub(crate) fn parse(entry_name: &str, kind: &str) -> Option<Self> {
+        Self::parse_in("assets", entry_name, kind)
+    }
+
+    /// As [`Self::parse`], for an entry `{root}/{namespace}/{kind}/...`:
+    /// `assets` holds what a block looks like, `data` what it is.
+    pub(crate) fn parse_in(root: &str, entry_name: &str, kind: &str) -> Option<Self> {
         let name = entry_name.replace('\\', "/");
         let mut parts = name.splitn(4, '/');
-        let (assets, namespace, found, rest) =
+        let (found_root, namespace, found, rest) =
             (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-        if assets != "assets" || found != kind {
+        if found_root != root || found != kind {
             return None;
         }
         let safe = |segment: &str| {
@@ -167,16 +175,22 @@ fn remove_stale_in(dir: &Path, prefix: &str, keep: &HashSet<&str>, manifests: &[
     }
     empty
 }
+use self::tags::{
+    BlockTags, ingest_block_tag, match_block_tag, write_manifest as write_tags_manifest,
+};
 use self::textures::{
     EndPortalSources, ingest_entity_atlas, ingest_texture, match_block_texture, match_entity_atlas,
     remove_stale_cache_files as remove_stale_textures, write_manifest as write_textures_manifest,
 };
 
-/// Result of a single pass over a Minecraft client jar.
+/// The assets of the caches after an import.
+#[derive(Default)]
 pub struct ImportedAssets {
     pub textures: HashMap<String, Texture>,
     pub models: HashMap<String, BlockModel>,
     pub definitions: HashMap<String, BlockDefinition>,
+    /// What each block tag lists, by tag id.
+    pub tags: BlockTags,
 }
 
 /// Failure opening a jar, creating the cache, or writing the manifest.
@@ -257,69 +271,158 @@ pub(crate) fn for_each_jar_file(
     Ok(())
 }
 
-/// Opens the jar once and offers every entry to the texture, model and blockstate matchers.
-pub fn import_from_jar(
-    jar_path: &Path,
-    texture_cache_dir: &Path,
-    model_cache_dir: &Path,
-    textures_manifest: &Path,
-    models_manifest: &Path,
-    blockstates_manifest: &Path,
+/// The cache directories and manifests an import writes.
+pub struct CachePaths {
+    pub texture_dir: PathBuf,
+    pub model_dir: PathBuf,
+    pub textures_manifest: PathBuf,
+    pub models_manifest: PathBuf,
+    pub blockstates_manifest: PathBuf,
+    pub block_tags_manifest: PathBuf,
+}
+
+impl CachePaths {
+    /// Caches and manifests inside `dir`, for tests.
+    #[cfg(test)]
+    pub(crate) fn in_dir(dir: &Path) -> Self {
+        Self {
+            texture_dir: dir.join("textures"),
+            model_dir: dir.join("models"),
+            textures_manifest: dir.join(crate::constants::TEXTURES_MANIFEST_FILE),
+            models_manifest: dir.join(crate::constants::MODELS_MANIFEST_FILE),
+            blockstates_manifest: dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
+            block_tags_manifest: dir.join(crate::constants::BLOCK_TAGS_MANIFEST_FILE),
+        }
+    }
+}
+
+/// Rebuilds the caches from `jars`, walked in load order: the Minecraft
+/// client jar first, then each mod. A later jar's asset replaces an earlier
+/// one's of the same id. Every cache file no jar produced is removed.
+pub fn import_from_jars(jars: &[PathBuf], paths: &CachePaths) -> Result<ImportedAssets, JarError> {
+    let mut walk = AssetWalk::new(paths, ImportedAssets::default(), true)?;
+    for jar in jars {
+        walk.walk(jar)?;
+    }
+    walk.finish()
+}
+
+/// Adds the assets of `jars`, walked in order, to the caches that hold
+/// `existing`. A jar's asset replaces an existing one of the same id; every
+/// other existing asset is kept, and only the jars' own files are written.
+pub fn import_onto(
+    existing: ImportedAssets,
+    jars: &[PathBuf],
+    paths: &CachePaths,
 ) -> Result<ImportedAssets, JarError> {
-    fs::create_dir_all(texture_cache_dir)?;
-    fs::create_dir_all(model_cache_dir)?;
+    let mut walk = AssetWalk::new(paths, existing, false)?;
+    for jar in jars {
+        walk.walk(jar)?;
+    }
+    walk.finish()
+}
 
-    let mut textures = HashMap::new();
-    let mut models = HashMap::new();
-    let mut has_elements = HashMap::new();
-    let mut definitions = HashMap::new();
-    let mut end_portal = EndPortalSources::default();
+/// Assets gathered from jars walked in load order, on top of the assets it
+/// was started with.
+struct AssetWalk<'a> {
+    paths: &'a CachePaths,
+    textures: HashMap<String, Texture>,
+    models: HashMap<String, BlockModel>,
+    /// Whether each model's own file declares elements.
+    has_elements: HashMap<String, bool>,
+    definitions: HashMap<String, BlockDefinition>,
+    tags: BlockTags,
+    end_portal: EndPortalSources,
+    /// Whether the walk rebuilds the caches from nothing, so the Minecraft
+    /// client jar is among the jars and the end portal sources should be.
+    full: bool,
+}
 
-    for_each_jar_file(jar_path, |name, bytes| {
-        end_portal.offer(name, &bytes);
-        if let Some((entry, format)) = match_block_texture(name)
-            && let Some((key, texture)) = ingest_texture(texture_cache_dir, entry, format, &bytes)
-        {
-            textures.insert(key, texture);
+impl<'a> AssetWalk<'a> {
+    fn new(paths: &'a CachePaths, base: ImportedAssets, full: bool) -> Result<Self, JarError> {
+        fs::create_dir_all(&paths.texture_dir)?;
+        fs::create_dir_all(&paths.model_dir)?;
+        // A model whose own file declares elements is its own nearest model
+        // with elements, so what was found when it was ingested is known.
+        let has_elements = base
+            .models
+            .iter()
+            .map(|(key, model)| (key.clone(), model.elements_from() == Some(key.as_str())))
+            .collect();
+        Ok(Self {
+            paths,
+            textures: base.textures,
+            models: base.models,
+            has_elements,
+            definitions: base.definitions,
+            tags: base.tags,
+            end_portal: EndPortalSources::default(),
+            full,
+        })
+    }
+
+    /// Opens the jar once and offers every entry to the texture, model and
+    /// blockstate matchers.
+    fn walk(&mut self, jar_path: &Path) -> Result<(), JarError> {
+        let texture_dir = &self.paths.texture_dir;
+        let model_dir = &self.paths.model_dir;
+        for_each_jar_file(jar_path, |name, bytes| {
+            self.end_portal.offer(name, &bytes);
+            if let Some((entry, format)) = match_block_texture(name)
+                && let Some((key, texture)) = ingest_texture(texture_dir, entry, format, &bytes)
+            {
+                self.textures.insert(key, texture);
+            }
+            if let Some((path, atlas)) = match_entity_atlas(name) {
+                self.textures
+                    .extend(ingest_entity_atlas(texture_dir, &path, &atlas, &bytes));
+            }
+            if let Some(entry) = match_block_model(name)
+                && let Some((key, model, elements)) = ingest_model(model_dir, entry, &bytes)
+            {
+                self.has_elements.insert(key.clone(), elements);
+                self.models.insert(key, model);
+            }
+            if let Some(block) = match_blockstate(name)
+                && let Some((key, definition)) = ingest_blockstate(block, &bytes)
+            {
+                self.definitions.insert(key, definition);
+            }
+            if let Some(tag) = match_block_tag(name) {
+                ingest_block_tag(&mut self.tags, tag, &bytes);
+            }
+        })
+    }
+
+    /// Bakes the end portal surface, writes the manifests and removes the
+    /// cache files no asset uses any more.
+    fn finish(mut self) -> Result<ImportedAssets, JarError> {
+        let paths = self.paths;
+        // A mod brings no end portal sources; the surface baked before is kept.
+        if self.full || !self.end_portal.is_empty() {
+            self.textures
+                .extend(self.end_portal.ingest(&paths.texture_dir));
         }
-        if let Some((path, atlas)) = match_entity_atlas(name) {
-            textures.extend(ingest_entity_atlas(
-                texture_cache_dir,
-                &path,
-                &atlas,
-                &bytes,
-            ));
-        }
-        if let Some(entry) = match_block_model(name)
-            && let Some((key, model, elements)) = ingest_model(model_cache_dir, entry, &bytes)
-        {
-            has_elements.insert(key.clone(), elements);
-            models.insert(key, model);
-        }
-        if let Some(block) = match_blockstate(name)
-            && let Some((key, definition)) = ingest_blockstate(block, &bytes)
-        {
-            definitions.insert(key, definition);
-        }
-    })?;
-    textures.extend(end_portal.ingest(texture_cache_dir));
 
-    // Textures are complete after the walk. Write that manifest before model
-    // parent-chain work and stale-file scans, which can take a long time.
-    write_textures_manifest(textures_manifest, &textures)?;
-    remove_stale_textures(texture_cache_dir, &textures);
+        // Textures are complete after the walk. Write that manifest before model
+        // parent-chain work and stale-file scans, which can take a long time.
+        write_textures_manifest(&paths.textures_manifest, &self.textures)?;
+        remove_stale_textures(&paths.texture_dir, &self.textures);
 
-    write_blockstates_manifest(blockstates_manifest, &definitions)?;
+        write_blockstates_manifest(&paths.blockstates_manifest, &self.definitions)?;
+        write_tags_manifest(&paths.block_tags_manifest, &self.tags)?;
 
-    fill_elements_from(&mut models, &has_elements);
-    remove_stale_cache_files(model_cache_dir, &models);
-    write_models_manifest(models_manifest, &models)?;
+        fill_elements_from(&mut self.models, &self.has_elements);
+        remove_stale_cache_files(&paths.model_dir, &self.models);
+        write_models_manifest(&paths.models_manifest, &self.models)?;
 
-    Ok(ImportedAssets {
-        textures,
-        models,
-        definitions,
-    })
+        Ok(ImportedAssets {
+            textures: self.textures,
+            models: self.models,
+            definitions: self.definitions,
+            tags: self.tags,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -356,11 +459,15 @@ mod tests {
     fn import_from_jar_fills_both_caches_in_one_pass() {
         let dir = temp_dir("jar-import-both");
         let jar_path = dir.join("client.jar");
-        let texture_cache = dir.join("textures");
-        let model_cache = dir.join("models");
-        let textures_manifest = dir.join(crate::constants::TEXTURES_MANIFEST_FILE);
-        let models_manifest = dir.join(crate::constants::MODELS_MANIFEST_FILE);
-        let blockstates_manifest = dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE);
+        let paths = CachePaths::in_dir(&dir);
+        let CachePaths {
+            texture_dir: texture_cache,
+            model_dir: model_cache,
+            textures_manifest,
+            models_manifest,
+            blockstates_manifest,
+            ..
+        } = &paths;
         let png = encode_png([10, 20, 30, 255]);
 
         {
@@ -390,15 +497,7 @@ mod tests {
             zip.finish().unwrap();
         }
 
-        let imported = import_from_jar(
-            &jar_path,
-            &texture_cache,
-            &model_cache,
-            &textures_manifest,
-            &models_manifest,
-            &blockstates_manifest,
-        )
-        .unwrap();
+        let imported = import_from_jars(&[jar_path], &paths).unwrap();
         assert_eq!(imported.textures.len(), 1);
         assert!(imported.textures.contains_key("minecraft:block/stone"));
         assert_eq!(imported.models.len(), 2);
@@ -425,7 +524,8 @@ mod tests {
     fn import_from_jar_bakes_the_end_portal_surface() {
         let dir = temp_dir("jar-import-end-portal");
         let jar_path = dir.join("client.jar");
-        let texture_cache = dir.join("textures");
+        let paths = CachePaths::in_dir(&dir);
+        let texture_cache = &paths.texture_dir;
         let png = encode_png([10, 20, 30, 255]);
         {
             let file = fs::File::create(&jar_path).unwrap();
@@ -443,15 +543,7 @@ mod tests {
             zip.finish().unwrap();
         }
 
-        let imported = import_from_jar(
-            &jar_path,
-            &texture_cache,
-            &dir.join("models"),
-            &dir.join(crate::constants::TEXTURES_MANIFEST_FILE),
-            &dir.join(crate::constants::MODELS_MANIFEST_FILE),
-            &dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
-        )
-        .unwrap();
+        let imported = import_from_jars(&[jar_path], &paths).unwrap();
         let surface = crate::constants::END_PORTAL_SURFACE_TEXTURE;
         assert_eq!(imported.textures.len(), 1);
         assert!(imported.textures.contains_key(surface));
@@ -464,15 +556,18 @@ mod tests {
     fn import_from_jar_replaces_previous_cache() {
         let dir = temp_dir("jar-import-replace");
         let jar_path = dir.join("client.jar");
-        let texture_cache = dir.join("textures");
-        let model_cache = dir.join("models");
-        let textures_manifest = dir.join(crate::constants::TEXTURES_MANIFEST_FILE);
-        let models_manifest = dir.join(crate::constants::MODELS_MANIFEST_FILE);
-        let blockstates_manifest = dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE);
+        let paths = CachePaths::in_dir(&dir);
+        let CachePaths {
+            texture_dir: texture_cache,
+            model_dir: model_cache,
+            textures_manifest,
+            models_manifest,
+            ..
+        } = &paths;
         let png = encode_png([10, 20, 30, 255]);
 
-        fs::create_dir_all(&texture_cache).unwrap();
-        fs::create_dir_all(&model_cache).unwrap();
+        fs::create_dir_all(texture_cache).unwrap();
+        fs::create_dir_all(model_cache).unwrap();
         // A file of a cache from before the folders, one in a folder still
         // in use, and one in a folder nothing is left in.
         let stale_textures = [
@@ -487,12 +582,12 @@ mod tests {
         }
         fs::write(model_cache.join("leftover.json"), b"stale").unwrap();
         fs::write(
-            &textures_manifest,
+            textures_manifest,
             r#"{"leftover":{"file_name":"leftover.png","format":"png","has_alpha":false}}"#,
         )
         .unwrap();
         fs::write(
-            &models_manifest,
+            models_manifest,
             r#"{"leftover":{"file_name":"leftover.json","parent":null,"textures":{},"elements_from":null}}"#,
         )
         .unwrap();
@@ -514,15 +609,7 @@ mod tests {
             zip.finish().unwrap();
         }
 
-        let imported = import_from_jar(
-            &jar_path,
-            &texture_cache,
-            &model_cache,
-            &textures_manifest,
-            &models_manifest,
-            &blockstates_manifest,
-        )
-        .unwrap();
+        let imported = import_from_jars(&[jar_path], &paths).unwrap();
         assert!(!imported.textures.contains_key("leftover"));
         assert!(!imported.models.contains_key("leftover"));
         for stale in stale_textures {
@@ -534,12 +621,12 @@ mod tests {
         assert!(model_cache.join("minecraft/block/stone.json").is_file());
 
         let textures_json: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&textures_manifest).unwrap()).unwrap();
+            serde_json::from_str(&fs::read_to_string(textures_manifest).unwrap()).unwrap();
         assert!(textures_json.get("leftover").is_none());
         assert!(textures_json.get("minecraft:block/stone").is_some());
 
         let models_json: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&models_manifest).unwrap()).unwrap();
+            serde_json::from_str(&fs::read_to_string(models_manifest).unwrap()).unwrap();
         assert!(models_json.get("leftover").is_none());
         assert!(models_json.get("minecraft:block/stone").is_some());
 
@@ -550,8 +637,8 @@ mod tests {
     fn two_namespaces_keep_files_of_the_same_name_apart() {
         let dir = temp_dir("jar-import-namespaces");
         let jar_path = dir.join("mod.jar");
-        let texture_cache = dir.join("textures");
-        let model_cache = dir.join("models");
+        let paths = CachePaths::in_dir(&dir);
+        let (texture_cache, model_cache) = (&paths.texture_dir, &paths.model_dir);
         {
             let file = fs::File::create(&jar_path).unwrap();
             let mut zip = ZipWriter::new(file);
@@ -583,15 +670,7 @@ mod tests {
             zip.finish().unwrap();
         }
 
-        let imported = import_from_jar(
-            &jar_path,
-            &texture_cache,
-            &model_cache,
-            &dir.join(crate::constants::TEXTURES_MANIFEST_FILE),
-            &dir.join(crate::constants::MODELS_MANIFEST_FILE),
-            &dir.join(crate::constants::BLOCKSTATES_MANIFEST_FILE),
-        )
-        .unwrap();
+        let imported = import_from_jars(&[jar_path], &paths).unwrap();
         assert_eq!(imported.textures.len(), 2);
         assert_eq!(imported.models.len(), 2);
         assert_eq!(imported.definitions.len(), 2);
@@ -624,6 +703,118 @@ mod tests {
             imported.models["create:block/casing"].textures()["all"],
             "minecraft:block/casing"
         );
+
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// Writes a jar at `path` holding `entries`, each a name and its bytes.
+    fn write_jar(path: &Path, entries: &[(&str, &[u8])]) {
+        let file = fs::File::create(path).unwrap();
+        let mut zip = ZipWriter::new(file);
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for (name, bytes) in entries {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    /// The red channel of the top-left pixel of the cached texture `key`.
+    fn cached_red(paths: &CachePaths, imported: &ImportedAssets, key: &str) -> u8 {
+        let file = paths.texture_dir.join(imported.textures[key].file_name());
+        image::open(file).unwrap().to_rgba8().get_pixel(0, 0).0[0]
+    }
+
+    #[test]
+    fn a_later_jar_replaces_an_earlier_ones_asset() {
+        let dir = temp_dir("jar-import-load-order");
+        let paths = CachePaths::in_dir(&dir);
+        let (first, second) = (dir.join("first.jar"), dir.join("second.jar"));
+        let stone = "assets/minecraft/textures/block/stone.png";
+        write_jar(&first, &[(stone, &encode_png([10, 0, 0, 255]))]);
+        write_jar(&second, &[(stone, &encode_png([200, 0, 0, 255]))]);
+
+        let key = "minecraft:block/stone";
+        let imported = import_from_jars(&[first.clone(), second.clone()], &paths).unwrap();
+        assert_eq!(cached_red(&paths, &imported, key), 200);
+        let imported = import_from_jars(&[second, first], &paths).unwrap();
+        assert_eq!(cached_red(&paths, &imported, key), 10);
+
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_layered_mod_keeps_the_cache_and_resolves_vanilla_parents() {
+        let dir = temp_dir("jar-import-layered");
+        let paths = CachePaths::in_dir(&dir);
+        let (client, vinery) = (dir.join("client.jar"), dir.join("vinery.jar"));
+        let png = encode_png([10, 20, 30, 255]);
+        let [stars, sky] = [
+            crate::constants::END_PORTAL_STARS_TEXTURE,
+            crate::constants::END_PORTAL_SKY_TEXTURE,
+        ]
+        .map(|path| format!("assets/minecraft/textures/{path}.png"));
+        write_jar(
+            &client,
+            &[
+                ("assets/minecraft/textures/block/stone.png", &png),
+                (
+                    "assets/minecraft/models/block/cube.json",
+                    br##"{"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"#up"}}}]}"##,
+                ),
+                (
+                    "assets/minecraft/models/block/cube_all.json",
+                    br##"{"parent":"minecraft:block/cube","textures":{"up":"#all"}}"##,
+                ),
+                (
+                    "assets/minecraft/blockstates/stone.json",
+                    br#"{"variants":{"":{"model":"minecraft:block/cube_all"}}}"#,
+                ),
+                (&stars, &png),
+                (&sky, &png),
+            ],
+        );
+        write_jar(
+            &vinery,
+            &[
+                ("assets/vinery/textures/block/crate.png", &png),
+                (
+                    "assets/vinery/models/block/crate.json",
+                    br#"{"parent":"minecraft:block/cube_all","textures":{"all":"vinery:block/crate"}}"#,
+                ),
+                (
+                    "assets/vinery/blockstates/crate.json",
+                    br#"{"variants":{"":{"model":"vinery:block/crate"}}}"#,
+                ),
+            ],
+        );
+
+        let vanilla = import_from_jars(&[client], &paths).unwrap();
+        let surface = crate::constants::END_PORTAL_SURFACE_TEXTURE;
+        assert!(vanilla.textures.contains_key(surface));
+        let layered = import_onto(vanilla, &[vinery], &paths).unwrap();
+
+        for key in ["minecraft:block/stone", "vinery:block/crate", surface] {
+            assert!(layered.textures.contains_key(key), "{key}");
+            let file = paths.texture_dir.join(layered.textures[key].file_name());
+            assert!(file.is_file(), "{key}");
+        }
+        assert!(layered.definitions.contains_key("minecraft:stone"));
+        assert!(layered.definitions.contains_key("vinery:crate"));
+        assert_eq!(
+            layered.models["vinery:block/crate"].elements_from(),
+            Some("minecraft:block/cube")
+        );
+        assert_eq!(
+            layered.models["minecraft:block/cube"].elements_from(),
+            Some("minecraft:block/cube")
+        );
+        assert!(paths.model_dir.join("minecraft/block/cube.json").is_file());
+        let manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.models_manifest).unwrap()).unwrap();
+        assert!(manifest.get("minecraft:block/cube_all").is_some());
+        assert!(manifest.get("vinery:block/crate").is_some());
 
         fs::remove_dir_all(dir).ok();
     }

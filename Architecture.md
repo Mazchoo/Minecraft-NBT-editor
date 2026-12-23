@@ -51,6 +51,13 @@ The active tool determines how mouse interaction in the viewport is interpreted.
   block for placement tools.
 - **Properties panel** (later phase) showing blockstate properties and block entity
   NBT for the current selection.
+- **Mods view**, switched to by the "Mods" heading at the top of the sidebar. It
+  lists the jars the block caches are built from, in load order: the Minecraft jar
+  (File > Set Minecraft Jar) pinned first, then each mod (File > Import Mod). An
+  asset in a later jar replaces one of the same id in an earlier jar. Importing a
+  mod layers its assets onto the caches as they are; dragging a mod to another place
+  changes the order, which **Reload** applies by rebuilding the caches from every jar.
+  The Minecraft jar and the mod list are kept in `user_settings.json`.
 
 ### Central Viewport
 An `egui` widget whose pixels are produced by a `wgpu` render pass injected through
@@ -89,13 +96,14 @@ src/
     mod.rs
     nbt.rs               # structure .nbt file -> World
     jar/
-      mod.rs             # single-pass client jar import, JarError
+      mod.rs             # client and mod jar import in load order, JarError
       textures.rs        # block texture extraction + manifest
       models.rs          # block model / blockstate extraction + manifests
   ui/
     mod.rs
     left_panel.rs        # tool sidebar (tool enum + buttons)
-    right_panel.rs       # block search field + block picker list
+    right_panel.rs       # Blocks/Mods switch, block search field + block picker list
+    mods_panel.rs        # jar load order: drag to reorder, Reload
   modals/                # one module per modal; the viewport opens and acts on them
     mod.rs               # Outcome (open, cancelled, confirmed)
     offset_selection.rs  # Offset Selection (Ctrl+T)

@@ -64,6 +64,12 @@ impl TextureLibrary {
         &self.cache_dir
     }
 
+    /// Every texture record, by key: what an import layered onto the cache
+    /// starts from.
+    pub(crate) fn records(&self) -> &HashMap<String, Texture> {
+        &self.textures
+    }
+
     pub(crate) fn apply_import(&mut self, textures: HashMap<String, Texture>) {
         self.textures = textures;
         self.decoded.borrow_mut().clear();

@@ -1,5 +1,5 @@
-// TILE_SIZE (texels per tile side) and PAGE_TILES (tiles per page side) are
-// prepended by the renderer.
+// PAGE_TILES (tiles per page side) is prepended by the renderer. The texels
+// per tile side follow from the size of the pages.
 
 struct Uniforms {
     view_proj: mat4x4<f32>,
@@ -43,9 +43,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let per_page = PAGE_TILES * PAGE_TILES;
     let page = in.tile / per_page;
     let slot = in.tile % per_page;
-    let size = i32(TILE_SIZE);
+    let size = i32(textureDimensions(tex_pages).x / PAGE_TILES);
     // Nearest texel, clamped to the tile's edge.
-    let texel = clamp(vec2<i32>(floor(in.uv * f32(TILE_SIZE))), vec2<i32>(0), vec2<i32>(size - 1));
+    let texel = clamp(vec2<i32>(floor(in.uv * f32(size))), vec2<i32>(0), vec2<i32>(size - 1));
     let origin = vec2<i32>(i32(slot % PAGE_TILES), i32(slot / PAGE_TILES)) * size;
     var color = textureLoad(tex_pages, origin + texel, page, 0);
     color *= in.color;

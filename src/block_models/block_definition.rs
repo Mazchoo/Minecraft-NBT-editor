@@ -125,6 +125,7 @@ impl BlockDefinition {
         let raw: RawFile = serde_json::from_slice(bytes).map_err(|err| err.to_string())?;
         if let Some(variants) = raw.variants {
             let variants = variants
+                .0
                 .into_iter()
                 .filter_map(|(key, apply)| {
                     Some(Variant {
@@ -458,9 +459,41 @@ fn parse_condition(value: &serde_json::Value) -> Option<Condition> {
 #[derive(Deserialize)]
 struct RawFile {
     #[serde(default)]
-    variants: Option<BTreeMap<String, RawApply>>,
+    variants: Option<RawVariants>,
     #[serde(default)]
     multipart: Option<Vec<RawCase>>,
+}
+
+/// The `variants` object of a blockstate file, its entries in the order
+/// the file lists them. The order is the file's own statement of which
+/// state comes first, so it is not given up for a sorted map.
+struct RawVariants(Vec<(String, RawApply)>);
+
+impl<'de> Deserialize<'de> for RawVariants {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct InFileOrder;
+
+        impl<'de> serde::de::Visitor<'de> for InFileOrder {
+            type Value = RawVariants;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("an object of blockstate variants")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut entries = Vec::with_capacity(map.size_hint().unwrap_or(0));
+                while let Some(entry) = map.next_entry()? {
+                    entries.push(entry);
+                }
+                Ok(RawVariants(entries))
+            }
+        }
+
+        deserializer.deserialize_map(InFileOrder)
+    }
 }
 
 #[derive(Deserialize)]
@@ -531,6 +564,46 @@ mod tests {
             }}"#,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn variants_keep_the_order_of_the_file_and_start_at_its_first() {
+        // As Macaw's Furniture writes a coffee table: the state with a leg
+        // first, though `center` sorts before it.
+        let table = BlockDefinition::from_json(
+            br#"{"variants": {
+                "connection=with_leg": {"model": "table", "uvlock": true},
+                "connection=center": {"model": "table_middle", "uvlock": true}
+            }}"#,
+        )
+        .unwrap();
+        let variants = table.variants(usize::MAX);
+        assert_eq!(
+            variants,
+            [
+                props(&[("connection", "with_leg")]),
+                props(&[("connection", "center")])
+            ]
+        );
+        assert_eq!(table.default_variant(&variants), 0);
+        assert_eq!(models(&table, &[]), ["minecraft:table"]);
+
+        // A drawer: the first state the file lists is turned, so the block
+        // starts in the first that is not.
+        let drawer = BlockDefinition::from_json(
+            br#"{"variants": {
+                "facing=north,connection=single": {"model": "single", "y": 180},
+                "facing=north,connection=left": {"model": "left", "y": 180},
+                "facing=south,connection=single": {"model": "single"},
+                "facing=south,connection=left": {"model": "left"}
+            }}"#,
+        )
+        .unwrap();
+        let variants = drawer.variants(usize::MAX);
+        assert_eq!(
+            variants[drawer.default_variant(&variants)],
+            props(&[("facing", "south"), ("connection", "single")])
+        );
     }
 
     #[test]

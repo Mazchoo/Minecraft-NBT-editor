@@ -4,13 +4,14 @@
 //! JSONs carry a `particle` texture and no elements. The boxes here reproduce
 //! that renderer's shapes on the 0-16 model scale.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::Vec3;
 
 use super::block::Face;
 use super::element::{Axis, Element, ElementFace, ElementRotation};
-use crate::custom_block_keys::CustomBlockKey;
+use super::has_sign_structure::{has_hanging_sign_structure, has_sign_structure};
+use super::has_wall_sign_structure::{has_wall_hanging_sign_structure, has_wall_sign_structure};
 
 /// Vanilla scales the standing/wall sign entity model by 2/3.
 const SIGN_SCALE: f32 = 2.0 / 3.0;
@@ -29,7 +30,7 @@ const CHAIN_OFFSET: f32 = 5.0;
 /// Half the width of one chain plane (matches the vanilla chain block).
 const CHAIN_HALF_WIDTH: f32 = 1.5;
 
-/// The four sign shapes, told apart by block name.
+/// The four sign shapes, told apart by the tags a block is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignKind {
     /// Board on a post, turned in 22.5 degree steps by `rotation`.
@@ -43,14 +44,20 @@ pub enum SignKind {
 }
 
 impl SignKind {
-    /// Recognises a sign from its block name (`minecraft:oak_wall_sign`).
-    pub fn from_name(name: &str) -> Option<Self> {
-        match CustomBlockKey::from_name(name)? {
-            CustomBlockKey::WallHangingSign => Some(Self::WallHanging),
-            CustomBlockKey::HangingSign => Some(Self::Hanging),
-            CustomBlockKey::WallSign => Some(Self::Wall),
-            CustomBlockKey::Sign => Some(Self::Standing),
-            _ => None,
+    /// Recognises a sign from `tags`, the block tags it is in. A mod's sign
+    /// is in the same tags as vanilla's, and Minecraft draws it with the
+    /// same renderer.
+    pub fn from_tags(tags: &BTreeSet<String>) -> Option<Self> {
+        if has_wall_hanging_sign_structure(tags) {
+            Some(Self::WallHanging)
+        } else if has_hanging_sign_structure(tags) {
+            Some(Self::Hanging)
+        } else if has_wall_sign_structure(tags) {
+            Some(Self::Wall)
+        } else if has_sign_structure(tags) {
+            Some(Self::Standing)
+        } else {
+            None
         }
     }
 
@@ -285,21 +292,28 @@ mod tests {
     }
 
     #[test]
-    fn kind_comes_from_the_block_name() {
+    fn kind_comes_from_the_tags_the_block_is_in() {
+        let kind = |tags: &[&str]| {
+            SignKind::from_tags(&tags.iter().map(|tag| (*tag).to_owned()).collect())
+        };
         assert_eq!(
-            SignKind::from_name("minecraft:oak_sign"),
+            kind(&["minecraft:signs", crate::constants::STANDING_SIGNS_TAG]),
             Some(SignKind::Standing)
         );
-        assert_eq!(SignKind::from_name("oak_wall_sign"), Some(SignKind::Wall));
         assert_eq!(
-            SignKind::from_name("minecraft:cherry_hanging_sign"),
+            kind(&["minecraft:signs", crate::constants::WALL_SIGNS_TAG]),
+            Some(SignKind::Wall)
+        );
+        assert_eq!(
+            kind(&[crate::constants::CEILING_HANGING_SIGNS_TAG]),
             Some(SignKind::Hanging)
         );
         assert_eq!(
-            SignKind::from_name("minecraft:cherry_wall_hanging_sign"),
+            kind(&[crate::constants::WALL_HANGING_SIGNS_TAG]),
             Some(SignKind::WallHanging)
         );
-        assert_eq!(SignKind::from_name("minecraft:chest"), None);
+        assert_eq!(kind(&["minecraft:guarded_by_piglins"]), None);
+        assert_eq!(kind(&[]), None);
     }
 
     #[test]

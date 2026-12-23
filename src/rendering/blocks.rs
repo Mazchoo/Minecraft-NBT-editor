@@ -14,29 +14,53 @@ use crate::textures::TextureLibrary;
 use super::block_mesh::{BlockMesh, BlockVertex};
 use super::scene_mesh::{MeshUpdate, MeshUpdates};
 
-/// Pixels in one texture tile.
-const TEXELS: usize = (Config::TEXTURE_SIZE * Config::TEXTURE_SIZE) as usize;
-
-/// Side length, in pixels, of one texture page: a layer of the texture array
-/// holding a square grid of tiles.
-const PAGE_SIZE: u32 = Config::TEXTURE_SIZE * Config::TEXTURE_PAGE_TILES;
-
-/// Tiles held by one texture page.
+/// Tiles held by one texture page: a layer of the texture array holding a
+/// square grid of tiles.
 const TILES_PER_PAGE: usize = (Config::TEXTURE_PAGE_TILES * Config::TEXTURE_PAGE_TILES) as usize;
 
-/// Bytes in one row of a page, padded for `write_texture`.
-const PAGE_ROW_PITCH: usize =
-    (PAGE_SIZE as usize * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+/// Where the pixels of a page of tiles `tile_size` pixels wide sit in packed
+/// page data.
+#[derive(Debug, Clone, Copy)]
+struct PageLayout {
+    tile_size: usize,
+    /// Side length, in pixels, of one page.
+    page_size: u32,
+    /// Bytes in one row of a page, padded for `write_texture`.
+    row_pitch: usize,
+    /// Bytes in one packed page.
+    page_bytes: usize,
+}
 
-/// Bytes in one packed page.
-const PAGE_BYTES: usize = PAGE_ROW_PITCH * PAGE_SIZE as usize;
+impl PageLayout {
+    fn new(tile_size: u32) -> Self {
+        let page_size = tile_size * Config::TEXTURE_PAGE_TILES;
+        let row_pitch =
+            (page_size as usize * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+        Self {
+            tile_size: tile_size as usize,
+            page_size,
+            row_pitch,
+            page_bytes: row_pitch * page_size as usize,
+        }
+    }
+
+    /// Offset of the first pixel of tile `tile`.
+    fn tile_offset(&self, tile: usize) -> usize {
+        let page_tiles = Config::TEXTURE_PAGE_TILES as usize;
+        let slot = tile % TILES_PER_PAGE;
+        (tile / TILES_PER_PAGE) * self.page_bytes
+            + (slot / page_tiles) * self.tile_size * self.row_pitch
+            + (slot % page_tiles) * self.tile_size * 4
+    }
+}
 
 /// Packed pixels of the texture pages: `page_count` layers of the texture
-/// array, one after another.
+/// array, one after another, each a grid of tiles `tile_size` pixels wide.
 #[derive(Debug, Clone)]
 pub struct TexturePages {
     pub data: Vec<u8>,
     pub page_count: u32,
+    pub tile_size: u32,
 }
 
 /// Bytes of the shader's uniforms: the view-projection matrix, then a vector
@@ -106,8 +130,9 @@ impl BlockRenderer {
 
         let missing = textures.missing_image();
         let pages = pack_pages(std::slice::from_ref(&missing));
-        let texture = create_texture_array(device, pages.page_count);
-        write_texture_array(queue, &texture, &pages.data, pages.page_count);
+        let layout = PageLayout::new(pages.tile_size);
+        let texture = create_texture_array(device, layout, pages.page_count);
+        write_texture_array(queue, &texture, &pages.data, layout, pages.page_count);
         let bind_group = make_bind_group(device, &bind_group_layout, &uniform_buffer, &texture);
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -200,9 +225,10 @@ impl BlockRenderer {
                 pages.page_count
             );
         }
-        let data = &pages.data[..PAGE_BYTES * page_count as usize];
-        self.texture = create_texture_array(device, page_count);
-        write_texture_array(queue, &self.texture, data, page_count);
+        let layout = PageLayout::new(pages.tile_size);
+        let data = &pages.data[..layout.page_bytes * page_count as usize];
+        self.texture = create_texture_array(device, layout, page_count);
+        write_texture_array(queue, &self.texture, data, layout, page_count);
         self.bind_group = make_bind_group(
             device,
             &self.bind_group_layout,
@@ -286,12 +312,16 @@ impl egui_wgpu::CallbackTrait for BlockCallback {
     }
 }
 
-fn create_texture_array(device: &wgpu::Device, page_count: u32) -> wgpu::Texture {
+fn create_texture_array(
+    device: &wgpu::Device,
+    layout: PageLayout,
+    page_count: u32,
+) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("block_texture_array"),
         size: wgpu::Extent3d {
-            width: PAGE_SIZE,
-            height: PAGE_SIZE,
+            width: layout.page_size,
+            height: layout.page_size,
             depth_or_array_layers: page_count.max(1),
         },
         mip_level_count: 1,
@@ -303,7 +333,13 @@ fn create_texture_array(device: &wgpu::Device, page_count: u32) -> wgpu::Texture
     })
 }
 
-fn write_texture_array(queue: &wgpu::Queue, texture: &wgpu::Texture, data: &[u8], page_count: u32) {
+fn write_texture_array(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    data: &[u8],
+    layout: PageLayout,
+    page_count: u32,
+) {
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture,
@@ -314,12 +350,12 @@ fn write_texture_array(queue: &wgpu::Queue, texture: &wgpu::Texture, data: &[u8]
         data,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(PAGE_ROW_PITCH as u32),
-            rows_per_image: Some(PAGE_SIZE),
+            bytes_per_row: Some(layout.row_pitch as u32),
+            rows_per_image: Some(layout.page_size),
         },
         wgpu::Extent3d {
-            width: PAGE_SIZE,
-            height: PAGE_SIZE,
+            width: layout.page_size,
+            height: layout.page_size,
             depth_or_array_layers: page_count.max(1),
         },
     );
@@ -352,57 +388,66 @@ fn make_bind_group(
     })
 }
 
-/// The block shader with the tile layout prepended as WGSL constants.
+/// The block shader with the tile layout prepended as a WGSL constant.
 fn blocks_shader_source() -> String {
     format!(
-        "const TILE_SIZE: u32 = {}u;\nconst PAGE_TILES: u32 = {}u;\n{}",
-        Config::TEXTURE_SIZE,
+        "const PAGE_TILES: u32 = {}u;\n{}",
         Config::TEXTURE_PAGE_TILES,
         constants::BLOCKS_SHADER
     )
 }
 
+/// Side length, in pixels, of the tiles that hold `tiles` without losing a
+/// pixel of any: the smallest tile, doubled until the largest image fits, up
+/// to [`Config::MAX_TEXTURE_SIZE`]. Only the first frame of an animation
+/// strip counts.
+fn tile_size_for(tiles: &[Arc<RgbaImage>]) -> u32 {
+    let largest = tiles
+        .iter()
+        .map(|img| img.width().max(frame_height(img)))
+        .max()
+        .unwrap_or(0);
+    let mut size = Config::TEXTURE_SIZE;
+    while size < largest && size < Config::MAX_TEXTURE_SIZE {
+        size *= 2;
+    }
+    size
+}
+
+/// Height of the part of `img` a tile shows: all of it, or the first frame
+/// of an animation strip, whose frames are square and stacked downwards.
+fn frame_height(img: &RgbaImage) -> u32 {
+    img.height().min(img.width()).max(1)
+}
+
 /// Packs tiles into pages row by row; tile `i` sits on page
-/// `i / TILES_PER_PAGE`.
+/// `i / TILES_PER_PAGE`. Every tile is as large as the largest image needs
+/// ([`tile_size_for`]); a smaller image is scaled up to fill its tile.
 pub(super) fn pack_pages(tiles: &[Arc<RgbaImage>]) -> TexturePages {
+    let tile_size = tile_size_for(tiles);
+    let layout = PageLayout::new(tile_size);
     let page_count = tiles.len().div_ceil(TILES_PER_PAGE).max(1);
-    let size = Config::TEXTURE_SIZE as usize;
-    let page_tiles = Config::TEXTURE_PAGE_TILES as usize;
-    let mut data = vec![0u8; PAGE_BYTES * page_count];
+    let size = tile_size as usize;
+    let mut data = vec![0u8; layout.page_bytes * page_count];
     for (i, img) in tiles.iter().enumerate() {
-        let pixels = sample_tile(img);
-        let slot = i % TILES_PER_PAGE;
-        let base = (i / TILES_PER_PAGE) * PAGE_BYTES
-            + (slot / page_tiles) * size * PAGE_ROW_PITCH
-            + (slot % page_tiles) * size * 4;
+        let base = layout.tile_offset(i);
+        let width = img.width().max(1);
+        let frame = frame_height(img);
         for y in 0..size {
-            let dst = base + y * PAGE_ROW_PITCH;
+            let sy = (y as u32 * frame / tile_size).min(img.height().saturating_sub(1));
+            let dst = base + y * layout.row_pitch;
             for x in 0..size {
+                let sx = (x as u32 * width / tile_size).min(width - 1);
                 let o = dst + x * 4;
-                data[o..o + 4].copy_from_slice(&pixels[y * size + x]);
+                data[o..o + 4].copy_from_slice(&img.get_pixel(sx, sy).0);
             }
         }
     }
     TexturePages {
         data,
         page_count: page_count as u32,
+        tile_size,
     }
-}
-
-fn sample_tile(img: &RgbaImage) -> [[u8; 4]; TEXELS] {
-    let w = img.width().max(1);
-    let h = img.height().max(1);
-    let frame_h = if h >= w { w } else { h };
-    let mut out = [[0u8; 4]; TEXELS];
-    for y in 0..Config::TEXTURE_SIZE {
-        for x in 0..Config::TEXTURE_SIZE {
-            let sx = x * w / Config::TEXTURE_SIZE;
-            let sy = y * frame_h / Config::TEXTURE_SIZE;
-            out[(y * Config::TEXTURE_SIZE + x) as usize] =
-                img.get_pixel(sx.min(w - 1), sy.min(frame_h - 1)).0;
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -417,24 +462,22 @@ mod tests {
         ))
     }
 
-    /// First pixel of tile `tile`, read back from packed page data.
-    fn tile_origin_pixel(data: &[u8], tile: usize) -> [u8; 4] {
-        let size = Config::TEXTURE_SIZE as usize;
-        let page_tiles = Config::TEXTURE_PAGE_TILES as usize;
-        let slot = tile % TILES_PER_PAGE;
-        let o = (tile / TILES_PER_PAGE) * PAGE_BYTES
-            + (slot / page_tiles) * size * PAGE_ROW_PITCH
-            + (slot % page_tiles) * size * 4;
-        data[o..o + 4].try_into().unwrap()
+    /// Pixel (`x`, `y`) of tile `tile`, read back from packed pages.
+    fn tile_pixel(pages: &TexturePages, tile: usize, x: usize, y: usize) -> [u8; 4] {
+        let layout = PageLayout::new(pages.tile_size);
+        let o = layout.tile_offset(tile) + y * layout.row_pitch + x * 4;
+        pages.data[o..o + 4].try_into().unwrap()
     }
 
     #[test]
     fn tiles_fill_pages_in_order() {
         let count = TILES_PER_PAGE + 2;
         let tiles: Vec<_> = (0..count).map(|i| solid([i as u8, 0, 0, 255])).collect();
-        let TexturePages { data, page_count } = pack_pages(&tiles);
-        assert_eq!(page_count, 2);
-        assert_eq!(data.len(), PAGE_BYTES * 2);
+        let pages = pack_pages(&tiles);
+        assert_eq!(pages.page_count, 2);
+        assert_eq!(pages.tile_size, Config::TEXTURE_SIZE);
+        let layout = PageLayout::new(pages.tile_size);
+        assert_eq!(pages.data.len(), layout.page_bytes * 2);
         for i in [
             0,
             1,
@@ -442,8 +485,48 @@ mod tests {
             TILES_PER_PAGE - 1,
             count - 1,
         ] {
-            assert_eq!(tile_origin_pixel(&data, i), [i as u8, 0, 0, 255]);
+            assert_eq!(tile_pixel(&pages, i, 0, 0), [i as u8, 0, 0, 255]);
         }
+    }
+
+    /// An image whose every pixel records its own position.
+    fn positions(width: u32, height: u32) -> Arc<RgbaImage> {
+        Arc::new(RgbaImage::from_fn(width, height, |x, y| {
+            image::Rgba([x as u8, y as u8, 0, 255])
+        }))
+    }
+
+    #[test]
+    fn a_larger_texture_keeps_every_pixel() {
+        // As a mod's 32x32 texture beside vanilla's 16x16 ones.
+        let pages = pack_pages(&[solid([9, 9, 9, 255]), positions(32, 32)]);
+        assert_eq!(pages.tile_size, 32);
+        for (x, y) in [(0, 0), (1, 0), (17, 5), (31, 31)] {
+            assert_eq!(tile_pixel(&pages, 1, x, y), [x as u8, y as u8, 0, 255]);
+        }
+        // The smaller texture fills its tile, each pixel doubled.
+        assert_eq!(tile_pixel(&pages, 0, 31, 31), [9, 9, 9, 255]);
+        let pages = pack_pages(&[positions(16, 16), positions(32, 32)]);
+        assert_eq!(tile_pixel(&pages, 0, 5, 30), [2, 15, 0, 255]);
+    }
+
+    #[test]
+    fn an_animation_strip_shows_its_first_frame_at_its_own_size() {
+        let pages = pack_pages(&[positions(16, 64)]);
+        assert_eq!(pages.tile_size, 16);
+        assert_eq!(tile_pixel(&pages, 0, 3, 15), [3, 15, 0, 255]);
+        // A texture wider than it is tall is not a strip.
+        let pages = pack_pages(&[positions(32, 16)]);
+        assert_eq!(pages.tile_size, 32);
+        assert_eq!(tile_pixel(&pages, 0, 31, 31), [31, 15, 0, 255]);
+    }
+
+    #[test]
+    fn a_texture_over_the_largest_tile_is_scaled_down() {
+        let side = Config::MAX_TEXTURE_SIZE * 2;
+        let pages = pack_pages(&[positions(side, side)]);
+        assert_eq!(pages.tile_size, Config::MAX_TEXTURE_SIZE);
+        assert_eq!(tile_pixel(&pages, 0, 3, 1), [6, 2, 0, 255]);
     }
 
     #[test]

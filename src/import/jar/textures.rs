@@ -129,6 +129,11 @@ impl EndPortalSources {
         }
     }
 
+    /// Whether neither source has been seen.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.stars.is_none() && self.sky.is_none()
+    }
+
     /// Bakes the surface into `cache_dir`. `None`, with a warning, when a
     /// source is missing or unreadable.
     pub(crate) fn ingest(self, cache_dir: &Path) -> Option<(String, Texture)> {

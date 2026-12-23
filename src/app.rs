@@ -12,21 +12,47 @@ use crate::config::{CONFIG, Config};
 use crate::constants::{HOTBAR_ICON_SIZE, HOTBAR_LABEL_WIDTH_FRACTION};
 use crate::current_block::{CurrentBlock, variant_label};
 use crate::export;
-use crate::import::jar::{ImportedAssets, JarError, import_from_jar};
+use crate::import::jar::{CachePaths, ImportedAssets, JarError, import_from_jars, import_onto};
 use crate::import::nbt::{self, Imported, StructureError};
 use crate::nbt::Document;
 use crate::rendering;
 use crate::textures::TextureLibrary;
 use crate::transactions::History;
 use crate::ui::left_panel::{self, Tool};
+use crate::ui::mods_panel::{self, ModsAction};
 use crate::ui::ribbon;
-use crate::ui::right_panel;
+use crate::ui::right_panel::{self, RightView};
 use crate::user_settings::UserSettings;
 use crate::viewport::{self, Viewport};
 use crate::world::World;
 
+/// What a jar import changes in the load order once it succeeds.
+enum JarJob {
+    /// The caches are rebuilt from this Minecraft jar and the mods.
+    SetJar(PathBuf),
+    /// These mods are layered onto the caches, last in the load order.
+    AddMods(Vec<PathBuf>),
+    /// The caches are rebuilt from the load order as it stands.
+    Reload,
+}
+
+impl JarJob {
+    /// What the import read, for the log.
+    fn describe(&self) -> String {
+        match self {
+            Self::SetJar(path) => path.display().to_string(),
+            Self::AddMods(paths) => paths
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+            Self::Reload => "the Minecraft jar and mods in load order".to_owned(),
+        }
+    }
+}
+
 struct PendingJarImport {
-    path: PathBuf,
+    job: JarJob,
     rx: mpsc::Receiver<Result<ImportedAssets, JarError>>,
 }
 
@@ -44,6 +70,11 @@ enum Preloaded {
 pub struct App {
     active_tool: Tool,
     search_text: String,
+    /// Whether the right panel shows the block picker or the mods.
+    right_view: RightView,
+    /// Set when the mods were dragged into an order the caches were not
+    /// built in; cleared when they are rebuilt.
+    mods_order_changed: bool,
     /// The last block placed, which the placing tools place again.
     current_block: CurrentBlock,
     viewport: Viewport,
@@ -118,6 +149,8 @@ impl App {
         let mut app = Self {
             active_tool: Tool::Place,
             search_text: String::new(),
+            right_view: RightView::default(),
+            mods_order_changed: false,
             current_block: CurrentBlock::new(),
             viewport: Viewport::new(),
             settings: UserSettings::load(),
@@ -232,7 +265,7 @@ impl App {
                 log::error!("jar import thread exited unexpectedly");
             }
             Some(Ok(result)) => {
-                let path = self.jar_import.take().expect("pending import").path;
+                let job = self.jar_import.take().expect("pending import").job;
                 match result {
                     Ok(imported) => {
                         log::info!(
@@ -240,16 +273,20 @@ impl App {
                             imported.textures.len(),
                             imported.models.len(),
                             imported.definitions.len(),
-                            path.display()
+                            job.describe()
                         );
                         self.textures.apply_import(imported.textures);
-                        self.models
-                            .apply_import(imported.models, imported.definitions);
+                        self.models.apply_import(
+                            imported.models,
+                            imported.definitions,
+                            imported.tags,
+                        );
                         self.current_block.caches_changed(&self.models);
                         self.world.mark_dirty();
                         self.start_preload();
+                        self.record_load_order(job);
                     }
-                    Err(err) => log::error!("failed to import jar {}: {err}", path.display()),
+                    Err(err) => log::error!("failed to import {}: {err}", job.describe()),
                 }
             }
         }
@@ -270,28 +307,92 @@ impl App {
         }
     }
 
-    fn start_jar_import(&mut self, path: PathBuf) {
+    /// Saves what a successful import changed in the load order. A jar
+    /// that could not be imported never joins it.
+    fn record_load_order(&mut self, job: JarJob) {
+        match job {
+            JarJob::SetJar(path) => {
+                self.settings.minecraft_jar = Some(path);
+                self.mods_order_changed = false;
+            }
+            JarJob::AddMods(paths) => self.settings.mods.extend(paths),
+            JarJob::Reload => self.mods_order_changed = false,
+        }
+        self.settings.save();
+    }
+
+    /// Rebuilds the caches from the Minecraft jar at `path`, then the mods
+    /// in load order.
+    fn set_jar(&mut self, path: PathBuf) {
+        let jars: Vec<PathBuf> = std::iter::once(path.clone())
+            .chain(self.settings.mods.iter().cloned())
+            .collect();
+        self.spawn_jar_import(JarJob::SetJar(path), move |cache| {
+            import_from_jars(&jars, cache)
+        });
+    }
+
+    /// Layers the mod jars at `paths` onto the caches, in order, last in the
+    /// load order. A mod already in the load order is left where it is.
+    fn import_mods(&mut self, paths: Vec<PathBuf>) {
+        let mut added: Vec<PathBuf> = Vec::new();
+        for path in paths {
+            if !self.settings.mods.contains(&path) && !added.contains(&path) {
+                added.push(path);
+            }
+        }
+        if added.is_empty() {
+            log::info!("the mods picked are already in the load order");
+            return;
+        }
+        let (models, definitions, tags) = self.models.records();
+        let existing = ImportedAssets {
+            textures: self.textures.records().clone(),
+            models: models.clone(),
+            definitions: definitions.clone(),
+            tags: tags.clone(),
+        };
+        let jars = added.clone();
+        self.spawn_jar_import(JarJob::AddMods(added), move |cache| {
+            import_onto(existing, &jars, cache)
+        });
+    }
+
+    /// Rebuilds the caches from the Minecraft jar and every mod, in load
+    /// order. Nothing happens until a Minecraft jar has been set.
+    fn reload_mods(&mut self) {
+        let Some(jar) = self.settings.minecraft_jar.clone() else {
+            return;
+        };
+        let jars: Vec<PathBuf> = std::iter::once(jar)
+            .chain(self.settings.mods.iter().cloned())
+            .collect();
+        self.spawn_jar_import(JarJob::Reload, move |cache| import_from_jars(&jars, cache));
+    }
+
+    /// Runs `import` into the caches on a worker thread; [`Self::poll_jar_import`]
+    /// takes the result. Ignored while another jar import is running.
+    fn spawn_jar_import(
+        &mut self,
+        job: JarJob,
+        import: impl FnOnce(&CachePaths) -> Result<ImportedAssets, JarError> + Send + 'static,
+    ) {
         if self.jar_import.is_some() {
             return;
         }
-        let texture_cache = self.textures.cache_dir().to_path_buf();
-        let model_cache = self.models.cache_dir().to_path_buf();
-        let textures_manifest = Config::textures_manifest_path();
-        let models_manifest = Config::models_manifest_path();
-        let blockstates_manifest = Config::blockstates_manifest_path();
-        let jar_path = path.clone();
+        let cache = CachePaths {
+            texture_dir: self.textures.cache_dir().to_path_buf(),
+            model_dir: self.models.cache_dir().to_path_buf(),
+            textures_manifest: Config::textures_manifest_path(),
+            models_manifest: Config::models_manifest_path(),
+            blockstates_manifest: Config::blockstates_manifest_path(),
+            block_tags_manifest: Config::block_tags_manifest_path(),
+        };
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(import_from_jar(
-                &jar_path,
-                &texture_cache,
-                &model_cache,
-                &textures_manifest,
-                &models_manifest,
-                &blockstates_manifest,
-            ));
+            let _ = tx.send(import(&cache));
         });
-        self.jar_import = Some(PendingJarImport { path, rx });
+        self.jar_import = Some(PendingJarImport { job, rx });
     }
 
     /// Reads the structure file at `path` on a worker thread. Ignored while
@@ -389,7 +490,8 @@ impl App {
         };
         self.dialog = None;
         match answer {
-            Some(ribbon::Action::SetJar(path)) => self.start_jar_import(path),
+            Some(ribbon::Action::SetJar(path)) => self.set_jar(path),
+            Some(ribbon::Action::ImportMods(paths)) => self.import_mods(paths),
             Some(ribbon::Action::ImportNbt(path)) => self.start_nbt_import(path),
             Some(ribbon::Action::ExportNbt(path)) => self.export_nbt(&path),
             Some(ribbon::Action::ExportObj(path)) => self.export_obj(&path),
@@ -648,16 +750,37 @@ impl eframe::App for App {
                 left_panel::show(ui, &mut self.active_tool);
             });
 
+        let mut mods_action = None;
         egui::Panel::right("blocks_panel")
             .default_size(240.0)
             .show(ui, |ui| {
-                right_panel::show(
-                    ui,
-                    &mut self.search_text,
-                    self.current_block.picked_mut(),
-                    self.models.block_names(),
-                );
+                right_panel::view_switch(ui, &mut self.right_view);
+                match self.right_view {
+                    RightView::Blocks => right_panel::show(
+                        ui,
+                        &mut self.search_text,
+                        self.current_block.picked_mut(),
+                        self.models.block_names(),
+                    ),
+                    RightView::Mods => {
+                        mods_action = mods_panel::show(
+                            ui,
+                            self.settings.minecraft_jar.as_deref(),
+                            &mut self.settings.mods,
+                            busy.jar,
+                            self.mods_order_changed,
+                        );
+                    }
+                }
             });
+        match mods_action {
+            Some(ModsAction::Reordered) => {
+                self.settings.save();
+                self.mods_order_changed = true;
+            }
+            Some(ModsAction::Reload) => self.reload_mods(),
+            None => {}
+        }
         self.current_block.update(&self.models);
 
         egui::Panel::bottom("hotbar").show(ui, |ui| {
