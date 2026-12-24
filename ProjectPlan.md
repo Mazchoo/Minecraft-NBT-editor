@@ -778,3 +778,5 @@ There are also layers to classify blocks and entities and determine individual b
 ## Open Issues
 
 - Support mods block import
+- Ctrl + R on a selection should rotate it
+- Right click with rotation tool rotates the other way

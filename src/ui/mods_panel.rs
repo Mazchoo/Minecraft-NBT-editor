@@ -55,7 +55,7 @@ pub fn show(
     match minecraft_jar {
         Some(jar) => {
             ui.label(format!("Minecraft: {}", jar_name(jar)))
-                .on_hover_text(jar.display().to_string());
+                .on_hover_ui(|ui| jar_tooltip(ui, jar));
         }
         None => {
             ui.weak("Minecraft jar not set");
@@ -80,7 +80,7 @@ pub fn show(
                     .selectable(false)
             };
             if busy {
-                ui.add(label()).on_hover_text(path.display().to_string());
+                ui.add(label()).on_hover_ui(|ui| jar_tooltip(ui, path));
                 continue;
             }
             let row = ui
@@ -89,7 +89,7 @@ pub fn show(
                     ui.add(label());
                 })
                 .response
-                .on_hover_text(path.display().to_string());
+                .on_hover_ui(|ui| jar_tooltip(ui, path));
             let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) else {
                 continue;
             };
@@ -116,6 +116,26 @@ pub fn show(
         action = Some(ModsAction::Reordered);
     }
     action
+}
+
+/// The tooltip of a jar's row: the namespaces it holds assets for, then its
+/// path on the line below. The namespaces are read from the jar the first
+/// time it is hovered, and kept for the session.
+fn jar_tooltip(ui: &mut egui::Ui, path: &Path) {
+    let id = egui::Id::new(("jar_namespaces", path));
+    let namespaces = ui.data(|data| data.get_temp::<String>(id)).unwrap_or_else(|| {
+        let namespaces = match crate::import::jar::namespaces(path) {
+            Ok(found) if found.is_empty() => "No namespaces".to_owned(),
+            Ok(found) => found.join(", "),
+            Err(err) => {
+                log::warn!("could not read namespaces of {}: {err}", path.display());
+                "Namespace unknown".to_owned()
+            }
+        };
+        ui.data_mut(|data| data.insert_temp(id, namespaces.clone()));
+        namespaces
+    });
+    ui.label(format!("{namespaces}\n{}", path.display()));
 }
 
 /// The name a jar is listed by: its file name without `.jar`.

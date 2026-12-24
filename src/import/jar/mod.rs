@@ -271,6 +271,24 @@ pub(crate) fn for_each_jar_file(
     Ok(())
 }
 
+/// The namespaces `jar_path` holds assets for: each `assets/{namespace}/`
+/// with something inside, in the order of their names. Only the jar's list
+/// of entries is read.
+pub fn namespaces(jar_path: &Path) -> Result<Vec<String>, JarError> {
+    let archive = zip::ZipArchive::new(File::open(jar_path)?)?;
+    let found: std::collections::BTreeSet<String> = archive
+        .file_names()
+        .filter_map(|name| {
+            let name = name.replace('\\', "/");
+            let mut parts = name.splitn(3, '/');
+            let (root, namespace, rest) = (parts.next()?, parts.next()?, parts.next()?);
+            (root == "assets" && !namespace.is_empty() && !rest.is_empty())
+                .then(|| namespace.to_owned())
+        })
+        .collect();
+    Ok(found.into_iter().collect())
+}
+
 /// The cache directories and manifests an import writes.
 pub struct CachePaths {
     pub texture_dir: PathBuf,
@@ -718,6 +736,28 @@ mod tests {
             zip.write_all(bytes).unwrap();
         }
         zip.finish().unwrap();
+    }
+
+    #[test]
+    fn namespaces_lists_each_assets_folder_once_in_name_order() {
+        let dir = temp_dir("jar-namespaces");
+        let jar = dir.join("mod.jar");
+        write_jar(
+            &jar,
+            &[
+                ("assets/vinery/blockstates/vine.json", b"{}"),
+                ("assets/create/models/block/casing.json", b"{}"),
+                ("assets/create/blockstates/casing.json", b"{}"),
+                ("assets/.mcassetsroot", b""),
+                ("data/forge/tags/blocks/ores.json", b"{}"),
+                ("pack.mcmeta", b"{}"),
+            ],
+        );
+
+        assert_eq!(namespaces(&jar).unwrap(), ["create", "vinery"]);
+        assert!(namespaces(&dir.join("missing.jar")).is_err());
+
+        fs::remove_dir_all(dir).ok();
     }
 
     /// The red channel of the top-left pixel of the cached texture `key`.
