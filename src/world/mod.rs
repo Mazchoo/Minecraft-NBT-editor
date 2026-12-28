@@ -8,7 +8,7 @@ use glam::IVec3;
 
 pub use block_state::BlockState;
 pub use grid_bounds::GridBounds;
-pub use grid_mark::GridMark;
+pub use grid_mark::{GridMark, cell_number, cell_position};
 
 /// Sparse voxel grid of placed blocks, laid out like a structure NBT file: a
 /// `palette` of block states, and `blocks` that each refer to one palette
