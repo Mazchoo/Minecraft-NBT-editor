@@ -1096,7 +1096,3 @@ mod tests {
         assert_eq!(snapshot(&world), after);
     }
 }
-
-#[cfg(test)]
-#[path = "C:/Users/CYBORG/AppData/Local/Temp/claude/s/360867005049/scratchpad/qc.rs"]
-mod qc;

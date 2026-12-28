@@ -778,7 +778,6 @@ There are also layers to classify blocks and entities and determine individual b
 ## Open Issues
 
 - (WIP) Support mods block import
-- Ctrl + R on a selection should rotate it
 - Right click with rotation tool rotates the other way
 - Support rotating the highlighted selection
 - Searching for a block and then pressing space after the search is complete
@@ -787,3 +786,8 @@ There are also layers to classify blocks and entities and determine individual b
 - Column tool
 - 3D parabola tool
 - Extending with Ctrl extends entire face
+- Bug: selection after undo does not go back to where it was
+- Unselect all button
+- Making a color pallette of n colors from selected blocks
+- Hot bar blocks based on most common selection
+- Save and edit hot bar
