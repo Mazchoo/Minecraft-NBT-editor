@@ -777,6 +777,13 @@ There are also layers to classify blocks and entities and determine individual b
 
 ## Open Issues
 
-- Support mods block import
+- (WIP) Support mods block import
 - Ctrl + R on a selection should rotate it
 - Right click with rotation tool rotates the other way
+- Support rotating the highlighted selection
+- Searching for a block and then pressing space after the search is complete
+- Suface painting
+- Filling by volume
+- Column tool
+- 3D parabola tool
+- Extending with Ctrl extends entire face

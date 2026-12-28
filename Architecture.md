@@ -108,6 +108,7 @@ src/
     mod.rs               # Outcome (open, cancelled, confirmed)
     offset_selection.rs  # Offset Selection (Ctrl+T)
     flip_selection.rs    # Flip Selection (Ctrl+F)
+    rotate_selection.rs  # Rotate Selection (Ctrl+R)
     adjust_gamma.rs      # Adjust Gamma (View menu)
   viewport/
     mod.rs               # viewport widget: input handling, hands a Scene to rendering

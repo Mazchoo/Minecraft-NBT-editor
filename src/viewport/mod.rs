@@ -12,7 +12,7 @@ use key_events::{cursor_ndc, handle_input};
 use crate::block_models::ModelLibrary;
 use crate::config::Config;
 use crate::current_block::CurrentBlock;
-use crate::modals::{FlipModal, GammaModal, MarkGridModal, OffsetModal, Outcome};
+use crate::modals::{FlipModal, GammaModal, MarkGridModal, OffsetModal, Outcome, RotateModal};
 use crate::models::has_wall_hanging_geometry::{has_wall_hanging_geometry, wall_hanging_side};
 use crate::models::{Block, BlockType, Face, StateRotation};
 use crate::rendering::{
@@ -23,7 +23,7 @@ use crate::textures::TextureLibrary;
 use crate::transactions::{
     ChangeVariant, CutBlocks, History, MoveBlocks, PasteBlocks, PlaceBlock, PlaceCuboid,
     PlaceEllipsoid, PlaceOval, PlaceSquare, PushBlocks, RemoveBlock, RemoveCuboid, RemoveEllipsoid,
-    RemoveOval, RemoveSquare,
+    RemoveOval, RemoveSquare, RotateBlocks,
 };
 use crate::ui::left_panel::Tool;
 use crate::user_settings::UserSettings;
@@ -67,11 +67,13 @@ pub struct Viewport {
     select_shape: Option<Tool>,
     /// The Offset Selection modal, while it is open.
     offset_modal: Option<OffsetModal>,
-    /// How many times the Offset Selection, Flip Selection or Mark Ground
-    /// modal has been opened.
+    /// How many times the Offset Selection, Flip Selection, Rotate Selection
+    /// or Mark Ground modal has been opened.
     offset_modal_opens: u32,
     /// The Flip Selection modal, while it is open.
     flip_modal: Option<FlipModal>,
+    /// The Rotate Selection modal, while it is open.
+    rotate_modal: Option<RotateModal>,
     /// The Adjust Gamma modal, while it is open.
     gamma_modal: Option<GammaModal>,
     /// The Mark Ground modal, while it is open.
@@ -94,6 +96,7 @@ impl Viewport {
             offset_modal: None,
             offset_modal_opens: 0,
             flip_modal: None,
+            rotate_modal: None,
             gamma_modal: None,
             mark_grid_modal: None,
         }
@@ -101,10 +104,13 @@ impl Viewport {
 
     /// Whether any of the viewport's modals is open.
     fn modal_open(&self) -> bool {
-        self.offset_modal.is_some()
-            || self.flip_modal.is_some()
-            || self.gamma_modal.is_some()
-            || self.mark_grid_modal.is_some()
+        self.selection_modal_open() || self.gamma_modal.is_some() || self.mark_grid_modal.is_some()
+    }
+
+    /// Whether a modal that acts on the selection is open: Offset, Flip or
+    /// Rotate Selection.
+    fn selection_modal_open(&self) -> bool {
+        self.offset_modal.is_some() || self.flip_modal.is_some() || self.rotate_modal.is_some()
     }
 
     /// Opens the modal that asks for an X, Y and Z offset and moves the
@@ -112,7 +118,7 @@ impl Viewport {
     /// outside closes it and moves nothing. Does nothing while no block is
     /// selected.
     pub fn begin_offset_selection(&mut self) {
-        if !self.selection.is_empty() && self.offset_modal.is_none() && self.flip_modal.is_none() {
+        if !self.selection.is_empty() && !self.selection_modal_open() {
             self.select_shape = None;
             self.selection.end_paste();
             self.offset_modal = Some(OffsetModal::new(self.offset_modal_opens));
@@ -145,7 +151,7 @@ impl Viewport {
     /// outside closes it and places nothing. Does nothing while no block is
     /// selected.
     pub fn begin_flip_selection(&mut self) {
-        if !self.selection.is_empty() && self.offset_modal.is_none() && self.flip_modal.is_none() {
+        if !self.selection.is_empty() && !self.selection_modal_open() {
             self.select_shape = None;
             self.selection.end_paste();
             self.flip_modal = Some(FlipModal::new(self.offset_modal_opens));
@@ -181,6 +187,68 @@ impl Viewport {
                     .collect();
                 if history.execute(world, flip) {
                     self.selection.replace(placed);
+                }
+            }
+        }
+        None
+    }
+
+    /// Opens the modal that asks for an axis and an angle, and on Enter or
+    /// OK turns the selected blocks about that axis through a pivot cell,
+    /// which starts at their centre of gravity and can be changed
+    /// in the modal; Escape, Cancel or a click outside closes it and
+    /// turns nothing. Does nothing while no block is selected.
+    pub fn begin_rotate_selection(&mut self) {
+        if !self.selection_modal_open()
+            && let Some(pivot) = RotateBlocks::centre(&self.selection.cells())
+        {
+            self.select_shape = None;
+            self.selection.end_paste();
+            self.rotate_modal = Some(RotateModal::new(self.offset_modal_opens, pivot));
+            self.offset_modal_opens = self.offset_modal_opens.wrapping_add(1);
+        }
+    }
+
+    /// Draws the Rotate Selection modal while it is open, and turns the
+    /// selected blocks once it is confirmed: the selection moves with them,
+    /// and each block's state is turned as the Rotate tool turns it
+    /// ([`rotated`]), by the quarter turns the rotation gives that block. Returns the
+    /// cells the turned blocks would fill, to be framed while the modal is
+    /// open.
+    fn show_rotate_modal(
+        &mut self,
+        ctx: &egui::Context,
+        world: &mut World,
+        history: &mut History,
+        models: &ModelLibrary,
+    ) -> Option<std::sync::Arc<[IVec3]>> {
+        let modal = self.rotate_modal.as_mut()?;
+        let outcome = modal.show(ctx, self.selection.frames().len());
+        let rotation: RotateBlocks = modal.rotation(self.selection.cells());
+        let image = rotation.image(world);
+        let targets = image.iter().map(|block| block.to);
+        match outcome {
+            Outcome::Open => return Some(targets.collect()),
+            Outcome::Cancelled => self.rotate_modal = None,
+            Outcome::Confirmed => {
+                self.rotate_modal = None;
+                let about = rotation.about();
+                let mut turned = std::collections::HashMap::new();
+                for block in image.iter().filter(|block| block.quarter_turns != 0) {
+                    let Some(state) = world.get(block.from) else {
+                        continue;
+                    };
+                    turned
+                        .entry((state.clone(), block.quarter_turns))
+                        .or_insert_with(|| {
+                            (0..block.quarter_turns).fold(state.clone(), |state, _| {
+                                rotated(&state, about, models).unwrap_or(state)
+                            })
+                        });
+                }
+                let targets: Vec<IVec3> = targets.collect();
+                if history.execute(world, rotation.with_states(turned)) {
+                    self.selection.replace(targets);
                 }
             }
         }
@@ -325,11 +393,12 @@ impl Viewport {
         self.selection.prune(world);
         self.show_offset_modal(ui.ctx(), world, history);
         let flip_preview = self.show_flip_modal(ui.ctx(), world, history);
+        let rotate_preview = self.show_rotate_modal(ui.ctx(), world, history, models);
         self.show_gamma_modal(ui.ctx(), settings);
         self.show_mark_grid_modal(ui.ctx(), settings);
         let (copy, cut, paste) = clipboard_commands(ui);
         // A modal that acts on the selection keeps its blocks in place.
-        let cut = cut && self.offset_modal.is_none() && self.flip_modal.is_none();
+        let cut = cut && !self.selection_modal_open();
         if copy || cut {
             let count = self.selection.copy(world);
             if count > 0 {
@@ -406,7 +475,7 @@ impl Viewport {
             offset: IVec3::ZERO,
             color: Config::SELECTION_FRAME_COLOR,
         }];
-        if let Some(cells) = flip_preview {
+        for cells in flip_preview.into_iter().chain(rotate_preview) {
             frames.push(Frames {
                 cells,
                 offset: IVec3::ZERO,

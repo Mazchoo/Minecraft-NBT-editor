@@ -1,11 +1,12 @@
 //! The Mark Ground modal, opened with View > Mark Ground or Ctrl+M: it asks
-//! for the corner cells of the rectangle of ground to draw a square around.
+//! for the corner cells of the rectangle of ground to draw a square around,
+//! by the numbers shown beside the square, which count from 1.
 //! The view follows the fields as they change.
 
 use eframe::egui;
 
 use crate::user_settings::UserSettings;
-use crate::world::GridMark;
+use crate::world::{GridMark, cell_number, cell_position};
 
 use super::{Outcome, outcome};
 
@@ -60,7 +61,13 @@ impl MarkGridModal {
                                 let field = ui.next_auto_id();
                                 ui.memory_mut(|memory| memory.request_focus(field));
                             }
-                            ui.add(egui::DragValue::new(&mut corner[axis]).speed(0.1));
+                            let mut number = cell_number(corner[axis]);
+                            if ui
+                                .add(egui::DragValue::new(&mut number).speed(0.1))
+                                .changed()
+                            {
+                                corner[axis] = cell_position(number);
+                            }
                         }
                         ui.end_row();
                     }

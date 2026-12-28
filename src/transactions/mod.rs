@@ -20,6 +20,7 @@ mod remove_cuboid;
 mod remove_ellipsoid;
 mod remove_oval;
 mod remove_square;
+mod rotate_blocks;
 
 use std::collections::VecDeque;
 
@@ -39,6 +40,7 @@ pub use remove_cuboid::RemoveCuboid;
 pub use remove_ellipsoid::RemoveEllipsoid;
 pub use remove_oval::RemoveOval;
 pub use remove_square::RemoveSquare;
+pub use rotate_blocks::RotateBlocks;
 
 use crate::world::World;
 

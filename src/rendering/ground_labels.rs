@@ -1,12 +1,12 @@
 //! Numbers along two sides of the marked ground, as on a ruler: the x of each
 //! column of cells beside its side nearest -z, and the z of each row beside
-//! its side nearest -x. Painted with egui over the 3D view.
+//! its side nearest -x, both counted from 1. Painted with egui over the 3D view.
 
 use eframe::egui;
 use glam::{Mat4, Vec3};
 
 use crate::config::Config;
-use crate::world::GridMark;
+use crate::world::{GridMark, cell_number};
 
 /// One number to paint: where its centre goes on screen, its text and colour.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,7 +55,7 @@ fn side(
     let apart = |step: i32| {
         let shown = positions
             .iter()
-            .filter(|(cell, pos)| cell.rem_euclid(step) == 0 && pos.is_some());
+            .filter(|(cell, pos)| cell_number(*cell).rem_euclid(step) == 0 && pos.is_some());
         shown
             .clone()
             .zip(shown.skip(1))
@@ -66,11 +66,11 @@ fn side(
     };
     positions
         .into_iter()
-        .filter(|(cell, _)| cell.rem_euclid(step) == 0)
+        .filter(|(cell, _)| cell_number(*cell).rem_euclid(step) == 0)
         .filter_map(|(cell, pos)| {
             Some(Label {
                 pos: pos.filter(|pos| rect.contains(*pos))?,
-                text: cell.to_string(),
+                text: cell_number(cell).to_string(),
                 color,
             })
         })
@@ -149,15 +149,16 @@ mod tests {
         let labels = labels(GridMark::default(), view_proj, rect);
         assert_eq!(
             texts(&labels, Config::GRID_X_AXIS_COLOR),
-            ["0", "2", "4", "6"]
+            ["2", "4", "6", "8"]
         );
         assert_eq!(
             texts(&labels, Config::GRID_Z_AXIS_COLOR),
-            ["0", "2", "4", "6"]
+            ["2", "4", "6", "8"]
         );
-        // The x numbers sit half a cell before z = 0, under each column.
+        // The x numbers sit half a cell before z = 0, under each column:
+        // number 2 is the cell from x = 1 to 2.
         let first = &labels[0];
-        assert!((first.pos.x - 330.0).abs() < 0.01);
+        assert!((first.pos.x - 350.0).abs() < 0.01);
         assert!((first.pos.y - 310.0).abs() < 0.01);
     }
 
@@ -171,7 +172,7 @@ mod tests {
         let labels = labels(mark, view_proj, rect);
         assert_eq!(
             texts(&labels, Config::GRID_X_AXIS_COLOR),
-            ["10", "12", "14"]
+            ["12", "14", "16"]
         );
     }
 }
